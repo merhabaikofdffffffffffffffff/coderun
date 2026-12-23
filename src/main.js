@@ -169,7 +169,11 @@ const el = {
   projectQueue: document.querySelector("#projectQueue"),
   projectQueueSummary: document.querySelector("#projectQueueSummary"),
   projectRunButton: document.querySelector("#loadAndRunProjectButton"),
-  clearProjectQueueButton: document.querySelector("#clearProjectQueueButton")
+  clearProjectQueueButton: document.querySelector("#clearProjectQueueButton"),
+  deleteConfirmModal: document.querySelector("#deleteConfirmModal"),
+  deleteConfirmName: document.querySelector("#deleteConfirmName"),
+  cancelDeleteFileButton: document.querySelector("#cancelDeleteFile"),
+  confirmDeleteFileButton: document.querySelector("#confirmDeleteFile")
 };
 
 const editorRoot = createRoot(el.monacoMount);
@@ -413,15 +417,73 @@ function addFilesToWorkspace(files) {
 
 function renderFiles() {
   el.fileTree.innerHTML = state.files.map(file => `
-    <button class="file-item ${file.name === state.activeFile ? "active" : ""}" data-file="${escapeHtml(file.name)}">
-      <span class="file-icon">${escapeHtml(file.name.split(".").pop()?.slice(0,2).toUpperCase() || "TXT")}</span>
-      <span>${escapeHtml(file.name)}</span>
-    </button>
+    <div class="file-row">
+      <button class="file-item ${file.name === state.activeFile ? "active" : ""}" data-file="${escapeHtml(file.name)}">
+        <span class="file-icon">${escapeHtml(file.name.split(".").pop()?.slice(0,2).toUpperCase() || "TXT")}</span>
+        <span>${escapeHtml(file.name)}</span>
+      </button>
+      <button class="file-delete" data-delete-file="${escapeHtml(file.name)}" aria-label="${escapeHtml(file.name)} dosyasını sil" title="Dosyayı sil">×</button>
+    </div>
   `).join("");
   el.fileTree.querySelectorAll(".file-item").forEach(button => {
     button.addEventListener("click", () => openFile(button.dataset.file));
   });
+  el.fileTree.querySelectorAll(".file-delete").forEach(button => {
+    button.addEventListener("click", () => requestDeleteFile(button.dataset.deleteFile, button));
+  });
 }
+
+let pendingDeleteFile = "";
+let deleteTrigger;
+
+function requestDeleteFile(name, trigger) {
+  if (!getFile(name)) return;
+  pendingDeleteFile = name;
+  deleteTrigger = trigger;
+  el.deleteConfirmName.textContent = name;
+  el.deleteConfirmModal.classList.add("open");
+  el.deleteConfirmModal.setAttribute("aria-hidden", "false");
+  el.cancelDeleteFileButton.focus();
+}
+
+function closeDeleteConfirmation() {
+  el.deleteConfirmModal.classList.remove("open");
+  el.deleteConfirmModal.setAttribute("aria-hidden", "true");
+  pendingDeleteFile = "";
+  deleteTrigger?.focus();
+  deleteTrigger = undefined;
+}
+
+function deleteFile(name) {
+  const index = state.files.findIndex(file => file.name === name);
+  if (index < 0) return;
+  state.files.splice(index, 1);
+  state.openTabs = state.openTabs.filter(tab => tab !== name);
+  if (state.activeFile === name) {
+    const nextFile = state.files.find(file => state.openTabs.includes(file.name)) || state.files[0];
+    state.activeFile = "";
+    if (nextFile) {
+      openFile(nextFile.name);
+      return;
+    }
+    el.editor.value = "";
+    el.languageLabel.textContent = "Text";
+    renderEditor();
+  }
+  renderFiles();
+  renderTabs();
+  save();
+}
+
+el.cancelDeleteFileButton.addEventListener("click", closeDeleteConfirmation);
+el.deleteConfirmModal.addEventListener("click", event => {
+  if (event.target === el.deleteConfirmModal) closeDeleteConfirmation();
+});
+el.confirmDeleteFileButton.addEventListener("click", () => {
+  const name = pendingDeleteFile;
+  closeDeleteConfirmation();
+  if (name) deleteFile(name);
+});
 
 function renderTabs() {
   el.tabbar.innerHTML = state.openTabs.map(name => `
@@ -742,6 +804,7 @@ document.addEventListener("keydown", event => {
   if (event.key === "Escape") {
     el.previewPane.classList.remove("fullscreen");
     closeProjectModal();
+    closeDeleteConfirmation();
   }
 });
 

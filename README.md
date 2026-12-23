@@ -50,6 +50,17 @@ Before running code, CodeRun checks for a few recognizable infinite-loop and
 very-large-allocation patterns and prints yellow warnings. This is a lightweight
 heuristic, not a security analysis or execution limit.
 
+## Editor suggestions
+
+The editor shows word completions and built-in code templates while typing in
+JavaScript, TypeScript, Python, C, C++, C#, Java, Go, Rust, PHP, Ruby, HTML, CSS,
+SQL, JSON, and YAML. Press **Ctrl+Space** to open suggestions manually; use
+**Enter** or **Tab** to accept one. These are local editor completions, not
+AI-generated predictions.
+
+Use the × beside a file in the sidebar to remove it. CodeRun asks for
+confirmation before deleting the file from the saved workspace.
+
 ## Open VSX and VSIX files
 
 The Extensions panel searches Open VSX through the Worker's fixed

@@ -129,6 +129,16 @@
         </footer>
       </section>
     </div>
+    <div class="delete-confirm-modal" id="deleteConfirmModal" aria-hidden="true">
+      <section class="delete-confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="deleteConfirmTitle">
+        <h2 id="deleteConfirmTitle">Emin misin?</h2>
+        <p><span id="deleteConfirmName"></span> dosyası silinecek.</p>
+        <div class="delete-confirm-actions">
+          <button id="cancelDeleteFile">İptal</button>
+          <button id="confirmDeleteFile">Evet</button>
+        </div>
+      </section>
+    </div>
     <script type="module" src="/src/main.js"></script>
   </body>
 </html>
