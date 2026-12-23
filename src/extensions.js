@@ -98,6 +98,10 @@ export function initExtensions(api) {
     THEMES.forEach(t => document.body.classList.toggle("theme-" + t, !!on[t]));
     ["wrap", "status", "zen"].forEach(c => document.body.classList.toggle("x-" + c, !!on[c]));
     ed.wrap = on.wrap ? "soft" : "off";
+    api.setTheme(on.light ? "light" : on.dracula ? "dracula" : on.monokai ? "monokai" : "vs-dark");
+    api.setWordWrap(!!on.wrap);
+    api.setAutoClosing(!!on.brackets);
+    api.setAutoIndent(!!on.indent);
     try { localStorage.setItem(KEY, JSON.stringify(on)); } catch {}
     status(); render();
   };

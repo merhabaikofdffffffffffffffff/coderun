@@ -1,6 +1,22 @@
 import JSZip from "jszip";
+import React from "react";
+import { createRoot } from "react-dom/client";
+import { Terminal } from "@xterm/xterm";
+import { FitAddon } from "@xterm/addon-fit";
+import LZString from "lz-string";
+import CodeEditor from "./code-editor.jsx";
+import "@xterm/xterm/css/xterm.css";
 import "./styles.css";
 import { initExtensions } from "./extensions.js";
+
+const PISTON_URL = import.meta.env.VITE_PISTON_API_URL || "https://emkc.org/api/v2/piston/execute";
+const PISTON_RUNTIMES = {
+  Python: { language: "python", version: "3.10.0", filename: "main.py" },
+  "C++": { language: "c++", version: "10.2.0", filename: "main.cpp" },
+  Java: { language: "java", version: "15.0.2", filename: "Main.java" },
+  Go: { language: "go", version: "1.16.2", filename: "main.go" },
+  TypeScript: { language: "typescript", version: "5.0.3", filename: "main.ts" }
+};
 
 const languages = [
   "Python","Java","C","C++","C#","JavaScript","TypeScript","Go","Rust","Swift","Kotlin","PHP","Ruby","Assembly","Makine kodu (Binary)",
@@ -90,10 +106,33 @@ const state = {
 };
 
 const SAVE_KEY = "coderun.workspace";
-try {
-  const saved = JSON.parse(localStorage.getItem(SAVE_KEY));
-  if (saved?.files?.length) Object.assign(state, saved);
-} catch {}
+function loadSharedProject() {
+  const match = window.location.hash.match(/^#project=(.+)$/);
+  if (!match) return false;
+  try {
+    const shared = JSON.parse(LZString.decompressFromEncodedURIComponent(match[1]));
+    if (!Array.isArray(shared.files) || !shared.files.length) return false;
+    state.files = shared.files.filter(file =>
+      typeof file.name === "string" && typeof file.content === "string" && typeof file.language === "string"
+    );
+    state.openTabs = Array.isArray(shared.openTabs)
+      ? shared.openTabs.filter(name => state.files.some(file => file.name === name))
+      : [];
+    state.activeFile = state.files.some(file => file.name === shared.activeFile)
+      ? shared.activeFile
+      : state.files[0]?.name;
+    return state.files.length > 0;
+  } catch {
+    return false;
+  }
+}
+const loadedFromShare = loadSharedProject();
+if (!loadedFromShare) {
+  try {
+    const saved = JSON.parse(localStorage.getItem(SAVE_KEY));
+    if (saved?.files?.length) Object.assign(state, saved);
+  } catch {}
+}
 function save() {
   try {
     const { files, activeFile, openTabs } = state;
@@ -102,76 +141,9 @@ function save() {
 }
 window.addEventListener("beforeunload", save);
 
-const suggestions = {
-  JavaScript: [
-    ["console.log", "Method"], ["const", "Keyword"], ["let", "Keyword"], ["function", "Keyword"],
-    ["if", "Keyword"], ["else", "Keyword"], ["for", "Keyword"], ["while", "Keyword"],
-    ["async", "Keyword"], ["await", "Keyword"], ["return", "Keyword"], ["document.querySelector", "DOM"],
-    ["addEventListener", "Method"], ["setTimeout", "Method"], ["setInterval", "Method"]
-  ],
-  TypeScript: [
-    ["interface", "Keyword"], ["type", "Keyword"], ["const", "Keyword"], ["let", "Keyword"],
-    ["function", "Keyword"], ["async", "Keyword"], ["await", "Keyword"], ["public", "Keyword"],
-    ["private", "Keyword"], ["readonly", "Keyword"], ["console.log", "Method"]
-  ],
-  Python: [
-    ["print", "Function"], ["def", "Keyword"], ["class", "Keyword"], ["if", "Keyword"],
-    ["elif", "Keyword"], ["else", "Keyword"], ["for", "Keyword"], ["while", "Keyword"],
-    ["import", "Keyword"], ["from", "Keyword"], ["return", "Keyword"], ["range", "Function"],
-    ["True", "Constant"], ["False", "Constant"], ["None", "Constant"]
-  ],
-  HTML: [
-    ["div", "Tag"], ["span", "Tag"], ["section", "Tag"], ["main", "Tag"], ["header", "Tag"],
-    ["footer", "Tag"], ["button", "Tag"], ["input", "Tag"], ["form", "Tag"], ["img", "Tag"],
-    ["script", "Tag"], ["style", "Tag"], ["link", "Tag"], ["<!DOCTYPE html>", "Snippet"]
-  ],
-  CSS: [
-    ["display", "Property"], ["position", "Property"], ["width", "Property"], ["height", "Property"],
-    ["margin", "Property"], ["padding", "Property"], ["color", "Property"], ["background", "Property"],
-    ["border", "Property"], ["border-radius", "Property"], ["font-size", "Property"],
-    ["flex", "Property"], ["grid", "Property"], ["justify-content", "Property"], ["align-items", "Property"]
-  ],
-  Java: [
-    ["public", "Keyword"], ["private", "Keyword"], ["class", "Keyword"], ["static", "Keyword"],
-    ["void", "Keyword"], ["return", "Keyword"], ["if", "Keyword"], ["else", "Keyword"],
-    ["for", "Keyword"], ["while", "Keyword"], ["System.out.println", "Method"]
-  ],
-  C: [
-    ["int", "Type"], ["char", "Type"], ["float", "Type"], ["double", "Type"], ["void", "Type"],
-    ["struct", "Keyword"], ["if", "Keyword"], ["else", "Keyword"], ["for", "Keyword"],
-    ["while", "Keyword"], ["return", "Keyword"], ["printf", "Function"], ["scanf", "Function"]
-  ],
-  "C++": [
-    ["int", "Type"], ["std::cout", "Method"], ["std::cin", "Method"], ["class", "Keyword"],
-    ["public", "Keyword"], ["private", "Keyword"], ["void", "Keyword"], ["return", "Keyword"],
-    ["for", "Keyword"], ["while", "Keyword"], ["vector", "Type"], ["auto", "Keyword"]
-  ],
-  "C#": [
-    ["public", "Keyword"], ["private", "Keyword"], ["class", "Keyword"], ["static", "Keyword"],
-    ["void", "Keyword"], ["return", "Keyword"], ["Console.WriteLine", "Method"], ["var", "Keyword"],
-    ["async", "Keyword"], ["await", "Keyword"]
-  ],
-  Go: [
-    ["package", "Keyword"], ["import", "Keyword"], ["func", "Keyword"], ["var", "Keyword"],
-    ["const", "Keyword"], ["type", "Keyword"], ["struct", "Keyword"], ["if", "Keyword"],
-    ["for", "Keyword"], ["range", "Keyword"], ["fmt.Println", "Function"]
-  ],
-  Rust: [
-    ["fn", "Keyword"], ["let", "Keyword"], ["mut", "Keyword"], ["pub", "Keyword"],
-    ["struct", "Keyword"], ["enum", "Keyword"], ["impl", "Keyword"], ["match", "Keyword"],
-    ["for", "Keyword"], ["while", "Keyword"], ["println!", "Macro"]
-  ],
-  SQL: [
-    ["SELECT", "Keyword"], ["FROM", "Keyword"], ["WHERE", "Keyword"], ["JOIN", "Keyword"],
-    ["LEFT JOIN", "Keyword"], ["INSERT INTO", "Keyword"], ["UPDATE", "Keyword"], ["DELETE", "Keyword"],
-    ["CREATE TABLE", "Keyword"], ["GROUP BY", "Keyword"], ["ORDER BY", "Keyword"]
-  ]
-};
-
 const el = {
   editor: document.querySelector("#codeEditor"),
-  lineNumbers: document.querySelector("#lineNumbers"),
-  autocompleteMenu: document.querySelector("#autocompleteMenu"),
+  monacoMount: document.querySelector("#monacoMount"),
   fileTree: document.querySelector("#fileTree"),
   tabbar: document.querySelector("#tabbar"),
   languageButton: document.querySelector("#languageButton"),
@@ -180,8 +152,90 @@ const el = {
   previewFrame: document.querySelector("#previewFrame"),
   previewPane: document.querySelector("#previewPane"),
   terminal: document.querySelector("#terminal"),
-  terminalOutput: document.querySelector("#terminalOutput")
+  terminalOutput: document.querySelector("#terminalOutput"),
+  shareButton: document.querySelector("#shareButton")
 };
+
+const editorRoot = createRoot(el.monacoMount);
+let monacoEditor;
+let monaco;
+let editorTheme = "vs-dark";
+let editorWordWrap = "off";
+let editorAutoClosing = false;
+let editorAutoIndent = false;
+let terminal;
+const fitAddon = new FitAddon();
+
+function writeTerminal(text, newline = true) {
+  const safeText = String(text)
+    .replace(/\x1B\](?:[^\x07]|\x07?)*?(?:\x07|\x1B\\)/g, "")
+    .replace(/\x1B(?!\[[0-9;]*m)/g, "")
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001A\u001C-\u001F]/g, "");
+  if (newline) terminal.writeln(safeText);
+  else terminal.write(safeText);
+}
+
+function clearTerminal() {
+  terminal.clear();
+}
+
+function terminalNewline() {
+  terminal.write("\r\n");
+}
+
+function renderEditor() {
+  const file = getFile(state.activeFile);
+  editorRoot.render(React.createElement(CodeEditor, {
+    file,
+    shadowEditor: el.editor,
+    onChange: value => {
+        const active = getFile(state.activeFile);
+        if (!active || active.content === value) return;
+        active.content = value;
+        el.editor.value = value;
+        el.editor.dispatchEvent(new Event("input"));
+        save();
+    },
+    onMount: (editor, monacoApi) => {
+        monacoEditor = editor;
+        monaco = monacoApi;
+      const themeName = editorTheme === "light"
+        ? "vs"
+        : editorTheme === "dracula" || editorTheme === "monokai"
+          ? `coderun-${editorTheme}`
+          : "vs-dark";
+      monaco.editor.setTheme(themeName);
+      editor.updateOptions({
+        wordWrap: editorWordWrap,
+        autoClosingBrackets: editorAutoClosing ? "always" : "never",
+        autoClosingQuotes: editorAutoClosing ? "always" : "never",
+        autoIndent: editorAutoIndent ? "full" : "none"
+      });
+    },
+    onSelectionChange: (start, end) => {
+        el.editor.setSelectionRange(start, end);
+        el.editor.dispatchEvent(new Event("keyup"));
+    }
+  }));
+}
+
+terminal = new Terminal({
+  convertEol: true,
+  disableStdin: true,
+  fontFamily: '"SFMono-Regular", Consolas, "Liberation Mono", monospace',
+  fontSize: 12,
+  theme: {
+    background: "#090a0c",
+    foreground: "#b9bec7",
+    cursor: "#a7ef45",
+    selectionBackground: "#414650"
+  }
+});
+terminal.loadAddon(fitAddon);
+terminal.open(el.terminalOutput);
+fitAddon.fit();
+new ResizeObserver(() => fitAddon.fit()).observe(el.terminalOutput);
+writeTerminal("coderun$ Çalıştırmaya hazır");
 
 function extensionLanguage(name) {
   const ext = name.split(".").pop()?.toLowerCase();
@@ -248,14 +302,11 @@ function openFile(name) {
   state.activeFile = name;
   if (!state.openTabs.includes(name)) state.openTabs.push(name);
   el.editor.value = file.content;
-  el.editor.scrollTop = 0;
-  el.editor.scrollLeft = 0;
+  el.editor.setSelectionRange(0, 0);
   el.languageLabel.textContent = file.language;
-  updateLineNumbers();
+  renderEditor();
   renderFiles();
   renderTabs();
-  closeAutocomplete();
-  el.editor.readOnly = false;
   save();
 }
 
@@ -264,141 +315,35 @@ function closeTab(name) {
   if (state.openTabs.length === 0) {
     state.activeFile = "";
     el.editor.value = "";
-    el.editor.readOnly = true;
-    closeAutocomplete();
+    renderEditor();
   } else if (state.activeFile === name) {
     openFile(state.openTabs[state.openTabs.length - 1]);
   }
   renderTabs();
   renderFiles();
-  updateLineNumbers();
   save();
 }
 
-function updateLineNumbers() {
-  const content = el.editor.value;
-  let count = 1;
-  for (let index = 0; index < content.length; index++) {
-    if (content.charCodeAt(index) === 10) count++;
-  }
-  state.lineCount = count;
-  renderVisibleLineNumbers();
-}
-
-function renderVisibleLineNumbers() {
-  const lineHeight = 21;
-  const firstVisibleLine = Math.floor(el.editor.scrollTop / lineHeight);
-  const visibleLineCount = Math.ceil(el.editor.clientHeight / lineHeight) + 2;
-  const endLine = Math.min(state.lineCount || 1, firstVisibleLine + visibleLineCount);
-  let lines = "";
-  for (let line = firstVisibleLine + 1; line <= endLine; line++) {
-    if (line > firstVisibleLine + 1) lines += "\n";
-    lines += line;
-  }
-  el.lineNumbers.textContent = lines;
-  el.lineNumbers.style.paddingTop = `${14 - (el.editor.scrollTop % lineHeight)}px`;
-}
-
-function getCurrentWord() {
-  const cursor = el.editor.selectionStart;
-  const beforeCursor = el.editor.value.slice(0, cursor);
-  const match = beforeCursor.match(/[A-Za-z_<][A-Za-z0-9_.!<>]*$/);
-  return match ? match[0] : "";
-}
-
-function closeAutocomplete() {
-  el.autocompleteMenu.classList.remove("open");
-  el.autocompleteMenu.innerHTML = "";
-}
-
-function showAutocomplete() {
+el.editor.addEventListener("input", () => {
   const file = getFile(state.activeFile);
-  const language = file?.language || el.languageLabel.textContent;
-  const word = getCurrentWord();
-  if (!word || word.length < 1) return closeAutocomplete();
-
-  const items = (suggestions[language] || suggestions.JavaScript || [])
-    .filter(([label]) => label.toLowerCase().startsWith(word.toLowerCase()) && label.toLowerCase() !== word.toLowerCase())
-    .slice(0, 8);
-  if (!items.length) return closeAutocomplete();
-
-  el.autocompleteMenu.innerHTML = items.map(([label, kind], index) => `
-    <button class="autocomplete-item ${index === 0 ? "active" : ""}" data-label="${escapeHtml(label)}">
-      <span>${escapeHtml(label)}</span>
-      <span class="autocomplete-kind">${escapeHtml(kind)}</span>
-    </button>
-  `).join("");
-
-  const line = el.editor.value.slice(0, el.editor.selectionStart).split("\n").length;
-  const column = el.editor.selectionStart - el.editor.value.lastIndexOf("\n", el.editor.selectionStart - 1) - 1;
-  el.autocompleteMenu.style.left = `${Math.min(52 + column * 8.42, el.editor.clientWidth - 230)}px`;
-  el.autocompleteMenu.style.top = `${Math.min((line - el.editor.scrollTop / 21 + 1) * 21, el.editor.clientHeight - 210)}px`;
-  el.autocompleteMenu.classList.add("open");
-
-  el.autocompleteMenu.querySelectorAll(".autocomplete-item").forEach(button => {
-    button.addEventListener("mousedown", event => {
-      event.preventEventDefault?.();
-      event.preventDefault();
-      applySuggestion(button.dataset.label);
-    });
-  });
-}
-
-function applySuggestion(label) {
-  const cursor = el.editor.selectionStart;
-  const word = getCurrentWord();
-  if (!word) return;
-  const start = cursor - word.length;
-  el.editor.setRangeText(label, start, cursor, "end");
-  el.editor.dispatchEvent(new Event("input"));
-  closeAutocomplete();
-  el.editor.focus();
-}
-
-el.editor.addEventListener("input", event => {
-  const file = getFile(state.activeFile);
-  if (file) file.content = el.editor.value;
+  if (!file) return;
+  file.content = el.editor.value;
+  if (monacoEditor && monacoEditor.getValue() !== el.editor.value) {
+    monacoEditor.setValue(el.editor.value);
+    const model = monacoEditor.getModel();
+    if (model) {
+      const start = model.getPositionAt(el.editor.selectionStart);
+      const end = model.getPositionAt(el.editor.selectionEnd);
+      monacoEditor.setSelection({
+        startLineNumber: start.lineNumber,
+        startColumn: start.column,
+        endLineNumber: end.lineNumber,
+        endColumn: end.column
+      });
+    }
+    monacoEditor.focus();
+  }
   save();
-  updateLineNumbers();
-  const inputType = event.inputType;
-  if (inputType === "insertFromPaste" || inputType === "insertFromDrop") {
-    closeAutocomplete();
-  } else {
-    showAutocomplete();
-  }
-});
-el.editor.addEventListener("blur", closeAutocomplete);
-el.editor.addEventListener("scroll", () => {
-  renderVisibleLineNumbers();
-});
-el.editor.addEventListener("keydown", event => {
-  if (event.key === "Escape" && el.autocompleteMenu.classList.contains("open")) {
-    event.preventDefault();
-    closeAutocomplete();
-    return;
-  }
-  if ((event.key === "ArrowDown" || event.key === "ArrowUp") && el.autocompleteMenu.classList.contains("open")) {
-    event.preventDefault();
-    const items = [...el.autocompleteMenu.querySelectorAll(".autocomplete-item")];
-    const i = items.findIndex(item => item.classList.contains("active"));
-    items[i].classList.remove("active");
-    items[(i + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length].classList.add("active");
-    return;
-  }
-  if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) closeAutocomplete();
-  if ((event.key === "Tab" || event.key === "Enter") && el.autocompleteMenu.classList.contains("open")) {
-    event.preventDefault();
-    const active = el.autocompleteMenu.querySelector(".autocomplete-item.active");
-    if (active) applySuggestion(active.dataset.label);
-    return;
-  }
-  if (event.key === "Tab") {
-    event.preventDefault();
-    const start = el.editor.selectionStart;
-    const end = el.editor.selectionEnd;
-    el.editor.setRangeText("  ", start, end, "end");
-    el.editor.dispatchEvent(new Event("input"));
-  }
 });
 
 el.languageMenu.innerHTML = languages.map(language => `
@@ -416,10 +361,37 @@ el.languageMenu.addEventListener("click", event => {
   if (!option) return;
   el.languageLabel.textContent = option.dataset.language;
   const file = getFile(state.activeFile);
-  if (file) file.language = option.dataset.language;
+  if (file) {
+    file.language = option.dataset.language;
+    renderEditor();
+    save();
+  }
   el.languageMenu.classList.remove("open");
 });
 document.addEventListener("click", () => el.languageMenu.classList.remove("open"));
+
+function shareWorkspace() {
+  const project = JSON.stringify({
+    files: state.files,
+    activeFile: state.activeFile,
+    openTabs: state.openTabs
+  });
+  const encoded = LZString.compressToEncodedURIComponent(project);
+  if (!encoded) throw new Error("Proje bağlantısı sıkıştırılamadı.");
+  const shareUrl = new URL(window.location.href);
+  shareUrl.hash = `project=${encoded}`;
+  return shareUrl.toString();
+}
+
+el.shareButton.addEventListener("click", async () => {
+  try {
+    const url = shareWorkspace();
+    await navigator.clipboard.writeText(url);
+    writeTerminal("coderun$ Proje bağlantısı panoya kopyalandı.");
+  } catch (error) {
+    writeTerminal(`Paylaşım bağlantısı kopyalanamadı: ${error.message}`);
+  }
+});
 
 const consoleBridge = `<script>(()=>{const send=(t,a)=>parent.postMessage({coderun:t,text:a.map(v=>{try{return typeof v==="object"?JSON.stringify(v):String(v)}catch{return String(v)}}).join(" ")},"*");["log","info","warn","error"].forEach(k=>{const o=console[k];console[k]=(...a)=>{send(k,a);o.apply(console,a)}});addEventListener("error",e=>send("error",[e.message]));addEventListener("unhandledrejection",e=>send("error",[e.reason]))})()<\/script>`;
 
@@ -445,7 +417,7 @@ function buildPreview() {
 
 window.addEventListener("message", event => {
   if (event.source !== el.previewFrame.contentWindow || !event.data?.coderun) return;
-  el.terminalOutput.insertAdjacentHTML("beforeend", `\n${escapeHtml(event.data.coderun)}: ${escapeHtml(String(event.data.text))}`);
+  writeTerminal(`${event.data.coderun}: ${String(event.data.text)}`);
 });
 
 function showTerminal() {
@@ -453,16 +425,80 @@ function showTerminal() {
   document.querySelector(".editor-pane").style.gridTemplateRows = "";
 }
 
-function runCode() {
+async function runWithPiston(file, language) {
+  const runtime = PISTON_RUNTIMES[language];
+  if (!runtime) {
+    throw new Error(`${language} için Piston çalıştırma desteği yapılandırılmamış.`);
+  }
+  const runButton = document.querySelector("#runButton");
+  runButton.disabled = true;
+  runButton.setAttribute("aria-busy", "true");
+  clearTerminal();
+  writeTerminal(`coderun$ ${language} çalıştırılıyor...`);
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), 30_000);
+  try {
+    writeTerminal("Kaynak kod Piston API'ye gönderiliyor.");
+    const response = await fetch(PISTON_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: controller.signal,
+      body: JSON.stringify({
+        language: runtime.language,
+        version: runtime.version,
+        files: [{ name: runtime.filename, content: file.content }],
+        stdin: "",
+        args: [],
+        run_timeout: 10_000,
+        compile_timeout: 10_000
+      })
+    });
+    const result = await response.json();
+    if (!response.ok) {
+      throw new Error(result.message || `Piston API HTTP ${response.status}`);
+    }
+
+    if (result.compile?.output) {
+      writeTerminal(result.compile.output, false);
+      if (!result.compile.output.endsWith("\n")) terminalNewline();
+    }
+    if (result.compile && result.compile.code != null && result.compile.code !== 0) {
+      writeTerminal(`Derleme başarısız (çıkış kodu ${result.compile.code}).`);
+      return;
+    }
+    const output = result.run?.output || "";
+    if (output) {
+      writeTerminal(output, false);
+      if (!output.endsWith("\n")) terminalNewline();
+    }
+    if (!output && result.run?.stderr) writeTerminal(result.run.stderr, false);
+    writeTerminal(`İşlem tamamlandı · çıkış kodu ${result.run?.code ?? "bilinmiyor"}`);
+  } catch (error) {
+    const message = error.name === "AbortError"
+      ? "Piston isteği zaman aşımına uğradı."
+      : error.message || "Piston servisine bağlanılamadı.";
+    writeTerminal(`Hata: ${message}`);
+  } finally {
+    window.clearTimeout(timeout);
+    runButton.disabled = false;
+    runButton.removeAttribute("aria-busy");
+  }
+}
+
+async function runCode() {
   showTerminal();
   const file = getFile(state.activeFile);
   const language = file?.language || el.languageLabel.textContent;
-  el.previewFrame.srcdoc = buildPreview();
-
-  el.terminalOutput.innerHTML = `<span class="prompt">coderun$</span> ${escapeHtml(language)} programı çalıştırıldı\n<span class="prompt">✓</span> İşlem tamamlandı`;
-
-  if (!["HTML", "CSS", "JavaScript", "TypeScript", "Markdown", "JSON", "XML", "YAML"].includes(language)) {
-    el.terminalOutput.innerHTML = `<span class="prompt">coderun$</span> ${escapeHtml(language)}\n<span class="prompt">i</span> Bu dil tarayıcıda yerel olarak derlenmiyor. Kod dosyasını dışarı aktarın veya yerel derleyiciyle çalıştırın.\n<span class="prompt">✓</span> Dosya doğrulandı`;
+  if (!file) {
+    writeTerminal("Çalıştırılacak dosya seçili değil.");
+    return;
+  }
+  if (PISTON_RUNTIMES[language]) {
+    await runWithPiston(file, language);
+  } else {
+    clearTerminal();
+    el.previewFrame.srcdoc = buildPreview();
+    writeTerminal(`coderun$ ${language} önizlemesi yenilendi.`);
   }
 }
 
@@ -536,10 +572,10 @@ document.addEventListener("drop", async event => {
     try {
       await importZip(droppedFiles[0]);
     } catch {
-      el.terminalOutput.textContent = "ZIP açılamadı";
+      writeTerminal("ZIP açılamadı.");
       return;
     }
-    el.terminalOutput.innerHTML = `<span class="prompt">coderun$</span> ZIP açıldı\n<span class="prompt">✓</span> Dosyalar çalışma alanına yüklendi`;
+    writeTerminal("ZIP açıldı; dosyalar çalışma alanına yüklendi.");
     return;
   }
 
@@ -554,7 +590,7 @@ document.addEventListener("drop", async event => {
   if (imported.length) {
     addFilesToWorkspace(imported);
     openFile(imported[0].name);
-    el.terminalOutput.innerHTML = `<span class="prompt">coderun$</span> ${imported.length} dosya eklendi\n<span class="prompt">✓</span> Dosyalar çalışma alanına yüklendi`;
+    writeTerminal(`${imported.length} dosya eklendi.`);
   }
 });
 
@@ -568,7 +604,7 @@ document.querySelector("#fileInput").addEventListener("change", async event => {
   if (imported.length) {
     addFilesToWorkspace(imported);
     openFile(imported[0].name);
-    el.terminalOutput.innerHTML = `<span class="prompt">coderun$</span> ${imported.length} dosya eklendi\n<span class="prompt">✓</span> Dosyalar çalışma alanına yüklendi`;
+    writeTerminal(`${imported.length} dosya eklendi.`);
   }
   event.target.value = "";
 });
@@ -579,7 +615,7 @@ document.querySelector("#zipInput").addEventListener("change", async event => {
   try {
     await importZip(zipFile, true);
   } catch {
-    el.terminalOutput.textContent = "ZIP açılamadı: dosya bozuk veya desteklenmiyor";
+    writeTerminal("ZIP açılamadı: dosya bozuk veya desteklenmiyor.");
   }
   event.target.value = "";
 });
@@ -596,7 +632,31 @@ initExtensions({
   files: () => state.files,
   language: () => getFile(state.activeFile)?.language,
   refresh: () => { el.previewFrame.srcdoc = buildPreview(); },
-  log: text => { showTerminal(); el.terminalOutput.textContent = text; },
+  log: text => { showTerminal(); clearTerminal(); writeTerminal(text); },
+  setTheme: theme => {
+    editorTheme = theme;
+    const themeName = theme === "light"
+      ? "vs"
+      : theme === "dracula" || theme === "monokai"
+        ? `coderun-${theme}`
+        : "vs-dark";
+    monaco?.editor.setTheme(themeName);
+  },
+  setWordWrap: enabled => {
+    editorWordWrap = enabled ? "on" : "off";
+    monacoEditor?.updateOptions({ wordWrap: editorWordWrap });
+  },
+  setAutoClosing: enabled => {
+    editorAutoClosing = enabled;
+    monacoEditor?.updateOptions({
+      autoClosingBrackets: enabled ? "always" : "never",
+      autoClosingQuotes: enabled ? "always" : "never"
+    });
+  },
+  setAutoIndent: enabled => {
+    editorAutoIndent = enabled;
+    monacoEditor?.updateOptions({ autoIndent: enabled ? "full" : "none" });
+  },
   download: async () => {
     const zip = new JSZip();
     state.files.forEach(file => zip.file(file.name, file.content));

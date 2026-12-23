@@ -27,6 +27,10 @@
           <button class="icon-button" id="extensionsButton" title="Uzantılar" aria-label="Uzantılar">
             <svg viewBox="0 0 24 24"><path d="M3 9h6v6H3zM3 15h6v6H3zM9 15h6v6H9zM14 3h7v7h-7z"/></svg>
           </button>
+          <button class="icon-button share-button" id="shareButton" title="Dosyaları bağlantı olarak paylaş" aria-label="Dosyaları paylaş">
+            <svg viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.7 10.7 6.6-4.4m-6.6 7 6.6 4.4"/></svg>
+            <span>Paylaş</span>
+          </button>
 
           <div class="language-wrap">
             <button class="language-button" id="languageButton" type="button">
@@ -56,21 +60,17 @@
         <section class="editor-pane">
           <div class="tabbar" id="tabbar"></div>
           <div class="editor-shell">
-            <div class="line-numbers" id="lineNumbers">1</div>
-            <textarea id="codeEditor" spellcheck="false" wrap="off" aria-label="Kod editörü"></textarea>
-            <div class="autocomplete-menu" id="autocompleteMenu"></div>
+            <div id="monacoMount" aria-label="Kod editörü"></div>
+            <textarea id="codeEditor" spellcheck="false" aria-hidden="true" tabindex="-1"></textarea>
           </div>
           <div class="terminal" id="terminal">
             <div class="terminal-header">
               <div class="terminal-tabs">
-                <button class="active">TERMINAL</button>
-                <button>OUTPUT</button>
+                <button class="active">TERMINAL OUTPUT</button>
               </div>
               <button class="terminal-close" id="terminalClose" title="Terminali kapat">×</button>
             </div>
-            <div class="terminal-output" id="terminalOutput">
-              <span class="prompt">coderun$</span> Çalıştırmaya hazır
-            </div>
+            <div class="terminal-output" id="terminalOutput" aria-label="Terminal output"></div>
           </div>
         </section>
 

@@ -70,7 +70,7 @@ button { color: inherit; cursor: pointer; }
   border-radius: 7px;
   background: #111318;
 }
-.file-select-button {
+.file-select-button, .share-button {
   width: auto;
   display: flex;
   align-items: center;
@@ -151,6 +151,7 @@ button { color: inherit; cursor: pointer; }
   font-weight: 800;
 }
 .run-button:hover { background: #b7fa5b; }
+.run-button:disabled { cursor: wait; opacity: .7; }
 .run-button svg { fill: currentColor; stroke: none; width: 15px; }
 
 .workspace {
@@ -231,38 +232,10 @@ button { color: inherit; cursor: pointer; }
 .tab.active { border-top-color: var(--accent); background: #111318; color: #fff; }
 .tab-close { margin-left: auto; color: #777d88; }
 
-.editor-shell { position: relative; display: grid; grid-template-columns: 52px 1fr; min-height: 0; background: #0d0f12; }
-.line-numbers {
-  min-height: 0;
-  padding-top: 14px;
-  border-right: 1px solid #171920;
-  color: #555b66;
-  font: 14px/21px "SFMono-Regular", Consolas, monospace;
-  text-align: right;
-  white-space: pre;
-  padding-right: 12px;
-  user-select: none;
-  overflow: hidden;
-  white-space: pre;
-}
-#codeEditor {
-  width: 100%;
-  height: 100%;
-  min-width: 0;
-  min-height: 0;
-  display: block;
-  resize: none;
-  border: 0;
-  outline: 0;
-  padding: 14px 18px;
-  background: #0d0f12;
-  color: #d7dae1;
-  caret-color: var(--accent);
-  tab-size: 2;
-  font: 14px/21px "SFMono-Regular", Consolas, "Liberation Mono", monospace;
-  white-space: pre;
-  overflow: auto;
-}
+.editor-shell { position: relative; min-height: 0; background: #0d0f12; }
+#monacoMount { width: 100%; height: 100%; min-height: 0; overflow: hidden; }
+#codeEditor { display: none; }
+#codeEditor { display: none; }
 
 .terminal {
   min-height: 150px;
@@ -292,12 +265,15 @@ button { color: inherit; cursor: pointer; }
 .terminal-close { border: 0; background: transparent; color: #777d87; font-size: 18px; }
 .terminal-output {
   height: calc(100% - 39px);
-  padding: 11px 14px;
-  overflow: auto;
+  min-height: 0;
+  padding: 7px 10px;
+  overflow: hidden;
   color: #b9bec7;
   font: 12px/20px "SFMono-Regular", Consolas, monospace;
   white-space: pre-wrap;
 }
+.terminal-output .xterm { height: 100%; }
+.terminal-output .xterm-viewport { overflow-y: auto !important; }
 .prompt { color: var(--accent); }
 
 .autocomplete-menu {
@@ -389,6 +365,7 @@ button { color: inherit; cursor: pointer; }
   .language-button { min-width: 42px; }
   #languageLabel { display: none; }
   .file-select-label { display: none; }
+  .share-button span { display: none; }
   .run-button { padding: 0 10px; }
 }
 
@@ -406,7 +383,6 @@ button { color: inherit; cursor: pointer; }
 .status-bar { display: none; position: fixed; right: 8px; bottom: 6px; z-index: 50; padding: 4px 10px; font-size: 11px; background: #111318; color: #9da3ad; border: 1px solid #292c32; border-radius: 6px; pointer-events: none; }
 .x-status .status-bar { display: block; }
 .x-wrap #codeEditor { white-space: pre-wrap; overflow-wrap: anywhere; }
-.x-wrap .line-numbers { visibility: hidden; }
 .x-zen .sidebar, .x-zen .preview-pane { display: none; }
 .x-zen .workspace { grid-template-columns: 1fr; }
 .theme-dracula .editor-shell, .theme-dracula #codeEditor, .theme-dracula .line-numbers { background: #282a36; color: #f8f8f2; }
