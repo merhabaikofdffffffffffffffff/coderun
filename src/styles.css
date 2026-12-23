@@ -197,6 +197,28 @@ button { color: inherit; cursor: pointer; }
 .sidebar-heading button:hover { background: #191b20; color: white; }
 .file-tree { padding: 7px 6px; }
 .file-row { display: flex; align-items: center; gap: 2px; }
+.archive-group { margin: 2px 0; }
+.archive-heading {
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  border: 0;
+  border-radius: 5px;
+  padding: 0 8px;
+  background: transparent;
+  color: #c9cdd5;
+  text-align: left;
+  font-size: 12px;
+}
+.archive-heading:hover, .archive-heading.active { background: #171a20; color: #fff; }
+.archive-heading small { flex: none; color: var(--muted); font-size: 10px; }
+.archive-chevron { width: 10px; color: #848a94; }
+.archive-name { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.archive-children { padding-left: 9px; }
+.archive-file-row .file-item { padding-left: 12px; }
 .file-item {
   flex: 1;
   min-width: 0;
@@ -230,7 +252,8 @@ button { color: inherit; cursor: pointer; }
   line-height: 1;
 }
 .file-delete:hover { background: #3a2024; color: #ff7b82; }
-.file-icon { width: 16px; height: 16px; display: grid; place-items: center; color: var(--purple); font-size: 10px; font-weight: 800; }
+.file-icon { width: 21px; height: 18px; flex: none; display: grid; place-items: center; border-radius: 3px; background: #22252c; color: var(--purple); font-size: 8px; font-weight: 800; }
+.archive-icon { width: 25px; color: #e9bd73; background: #332b20; }
 
 .editor-pane {
   min-width: 0;
@@ -256,6 +279,38 @@ button { color: inherit; cursor: pointer; }
 }
 .tab.active { border-top-color: var(--accent); background: #111318; color: #fff; }
 .tab-close { margin-left: auto; color: #777d88; }
+.editor-history-actions {
+  position: sticky;
+  right: 0;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+  margin-left: auto;
+  padding: 0 6px;
+  background: #0a0b0d;
+}
+.editor-history-actions button {
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 5px;
+  padding: 0;
+  background: transparent;
+  color: #969ba5;
+}
+.editor-history-actions button:hover { background: #191b20; color: #fff; }
+.editor-history-actions svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
 
 .editor-shell { position: relative; min-height: 0; background: #0d0f12; }
 #monacoMount { width: 100%; height: 100%; min-height: 0; overflow: hidden; }
@@ -287,6 +342,18 @@ button { color: inherit; cursor: pointer; }
   letter-spacing: .5px;
 }
 .terminal-tabs button.active { border-bottom-color: var(--accent); color: #dfe3e8; }
+.terminal-start {
+  margin-left: auto;
+  margin-right: 10px;
+  border: 1px solid #30343c;
+  border-radius: 5px;
+  padding: 4px 8px;
+  background: #171a20;
+  color: #a7ef45;
+  font-size: 10px;
+}
+.terminal-start:hover { background: #222630; }
+.terminal-start:disabled { cursor: wait; opacity: .7; }
 .terminal-close { border: 0; background: transparent; color: #777d87; font-size: 18px; }
 .terminal-output {
   height: calc(100% - 39px);
@@ -376,6 +443,7 @@ button { color: inherit; cursor: pointer; }
   inset: 0;
   width: 100vw;
   height: 100vh;
+  height: 100dvh;
 }
 .preview-pane.fullscreen .preview-header { height: 44px; }
 

@@ -2,6 +2,10 @@ import { defineConfig } from "vite";
 
 export default defineConfig({
   server: {
+    headers: {
+      "Cross-Origin-Opener-Policy": "same-origin",
+      "Cross-Origin-Embedder-Policy": "require-corp"
+    },
     proxy: {
       "/api/extensions": {
         target: "https://open-vsx.org",
@@ -20,6 +24,12 @@ export default defineConfig({
           return `${url.pathname}${url.search}`;
         }
       }
+    }
+  },
+  preview: {
+    headers: {
+      "Cross-Origin-Opener-Policy": "same-origin",
+      "Cross-Origin-Embedder-Policy": "require-corp"
     }
   },
   build: {

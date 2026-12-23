@@ -27,15 +27,27 @@ For local development, run `npm ci` and then `npm run dev`.
 Use **Çoklu proje** to add files, folders, and multiple ZIP archives to one
 project. Choose **ZIP oluştur ve çalıştır** to combine the queued contents into
 a single ZIP, load it in the file explorer, and run its HTML entry page or a
-supported source file. Duplicate paths use the last-added file.
+supported source file. Imported ZIPs appear as expandable archive groups in the
+file explorer; their files keep their relative paths, show type badges, and can
+be opened individually. Select **ZIP Projesi** in the language menu to run an
+archive: HTML entry pages are previewed, supported source files are sent with
+their companion files to Piston, and Node projects with `package.json` run in
+the WebContainer. Unknown text files are offered to the TensorFlow.js language
+detector. Duplicate paths use the last-added file.
 
 ## Code execution
 
-Python, C++, Java, Go, and TypeScript execution sends source code to the Piston
-execute API. The public Piston API currently requires whitelist access. Use an
-approved endpoint or a self-hosted Piston instance and set
-`VITE_PISTON_API_URL` to its `/api/v2/piston/execute` URL in the build
-environment. Source code is sent to that endpoint when **Çalıştır** is used.
+The **Node.js terminalini başlat** button starts a browser-based Node.js shell
+using StackBlitz WebContainers. It mounts workspace files and accepts interactive
+`npm install`, `node`, and other shell commands. WebContainers require HTTPS (or
+localhost) and cross-origin isolation headers. They use StackBlitz-hosted
+services; review StackBlitz's terms before use.
+
+Supported non-Node runtimes send source code to the Piston execute API. The
+public Piston API currently requires whitelist access. Use an approved endpoint
+or a self-hosted Piston instance and set `VITE_PISTON_API_URL` to its
+`/api/v2/piston/execute` URL in the build environment. Source code is sent to
+that endpoint when **Çalıştır** is used.
 
 ## Language detection and TensorFlow.js
 

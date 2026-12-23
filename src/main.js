@@ -13,14 +13,52 @@ import { detectLanguage } from "./language-detection.js";
 const PISTON_URL = import.meta.env.VITE_PISTON_API_URL || "https://emkc.org/api/v2/piston/execute";
 const PISTON_RUNTIMES = {
   Python: { language: "python", version: "3.10.0", filename: "main.py" },
+  C: { language: "c", version: "10.2.0", filename: "main.c" },
   "C++": { language: "c++", version: "10.2.0", filename: "main.cpp" },
+  "C#": { language: "csharp", version: "6.12.0", filename: "main.cs" },
   Java: { language: "java", version: "15.0.2", filename: "Main.java" },
   Go: { language: "go", version: "1.16.2", filename: "main.go" },
-  TypeScript: { language: "typescript", version: "5.0.3", filename: "main.ts" }
+  Rust: { language: "rust", version: "1.68.2", filename: "main.rs" },
+  TypeScript: { language: "typescript", version: "5.0.3", filename: "main.ts" },
+  Swift: { language: "swift", version: "5.3.3", filename: "main.swift" },
+  Kotlin: { language: "kotlin", version: "1.8.20", filename: "main.kt" },
+  PHP: { language: "php", version: "8.2.3", filename: "main.php" },
+  Ruby: { language: "ruby", version: "3.0.1", filename: "main.rb" },
+  Assembly: { language: "nasm", version: "2.15.5", filename: "main.asm" },
+  Bash: { language: "bash", version: "5.2.0", filename: "main.sh" },
+  Brainfuck: { language: "brainfuck", version: "2.7.3", filename: "main.bf" },
+  Clojure: { language: "clojure", version: "1.10.3", filename: "main.clj" },
+  COBOL: { language: "cobol", version: "3.1.2", filename: "main.cob" },
+  CoffeeScript: { language: "coffeescript", version: "2.5.1", filename: "main.coffee" },
+  Crystal: { language: "crystal", version: "0.36.1", filename: "main.cr" },
+  Dart: { language: "dart", version: "2.19.6", filename: "main.dart" },
+  Elixir: { language: "elixir", version: "1.11.3", filename: "main.exs" },
+  Erlang: { language: "erlang", version: "23.0.0", filename: "main.erl" },
+  Fortran: { language: "fortran", version: "10.2.0", filename: "main.f90" },
+  "F#": { language: "fsharp.net", version: "5.0.201", filename: "main.fs" },
+  "Visual Basic": { language: "basic.net", version: "5.0.201", filename: "main.vb" },
+  "D": { language: "d", version: "10.2.0", filename: "main.d" },
+  "CJam": { language: "cjam", version: "0.6.5", filename: "main.cjam" },
+  Groovy: { language: "groovy", version: "3.0.7", filename: "main.groovy" },
+  Haskell: { language: "haskell", version: "9.0.1", filename: "main.hs" },
+  Julia: { language: "julia", version: "1.8.5", filename: "main.jl" },
+  Lua: { language: "lua", version: "5.4.4", filename: "main.lua" },
+  Nim: { language: "nim", version: "1.6.2", filename: "main.nim" },
+  OCaml: { language: "ocaml", version: "4.12.0", filename: "main.ml" },
+  Octave: { language: "octave", version: "8.1.0", filename: "main.m" },
+  Pascal: { language: "pascal", version: "3.2.2", filename: "main.pas" },
+  Perl: { language: "perl", version: "5.36.0", filename: "main.pl" },
+  Prolog: { language: "prolog", version: "8.2.4", filename: "main.pl" },
+  PowerShell: { language: "powershell", version: "7.1.4", filename: "main.ps1" },
+  R: { language: "rscript", version: "4.1.1", filename: "main.r" },
+  Scala: { language: "scala", version: "3.2.2", filename: "main.scala" },
+  SQL: { language: "sqlite3", version: "3.36.0", filename: "main.sql" }
 };
 
 const languages = [
-  "Python","Java","C","C++","C#","JavaScript","TypeScript","Go","Rust","Swift","Kotlin","PHP","Ruby","Assembly","Makine kodu (Binary)",
+  "ZIP Projesi","Python","Java","C","C++","C#","JavaScript","TypeScript","Go","Rust","Swift","Kotlin","PHP","Ruby","Assembly",
+  "Bash","Brainfuck","Clojure","COBOL","CoffeeScript","Crystal","Dart","Elixir","Erlang","Fortran","F#","Visual Basic","D","CJam","Groovy","Haskell","Julia","Lua","Nim","OCaml","Octave","Pascal","Perl","Prolog","PowerShell","R","Scala",
+  "Makine kodu (Binary)",
   "HTML","CSS","XML","JSON","YAML","Markdown","SQL","PL/SQL","T-SQL","GraphQL",
   "BCD (8421, 2421, 5211)","Gray kodu","Excess-3","Binary (İkili)","Octal (Sekizli)","Decimal (Onlu)",
   "Hexadecimal (Onaltılı)","ASCII","EBCDIC","Unicode (UTF-8, UTF-16, UTF-32)","ISO-8859-9","Parity (Eşlik biti)",
@@ -176,7 +214,8 @@ const el = {
   confirmDeleteFileButton: document.querySelector("#confirmDeleteFile"),
   environmentModal: document.querySelector("#environmentModal"),
   environmentRows: document.querySelector("#environmentRows"),
-  environmentStatus: document.querySelector("#environmentStatus")
+  environmentStatus: document.querySelector("#environmentStatus"),
+  webcontainerButton: document.querySelector("#startWebContainerButton")
 };
 
 const editorRoot = createRoot(el.monacoMount);
@@ -194,6 +233,21 @@ let extensionManager;
 let runtimeEnvironment = Object.create(null);
 const installedExtensionContributions = new Map();
 let extensionSnippetProviders = [];
+let webcontainerInstance;
+let webcontainerBootPromise;
+let webcontainerWorkspaceMounted = false;
+let webcontainerShell;
+let webcontainerInputWriter;
+let webcontainerInputListener;
+let webcontainerFileSyncTimer;
+const webcontainerPendingFileSyncs = new Map();
+let webcontainerSyncChain = Promise.resolve();
+let webcontainerFsWatcher;
+let webcontainerImportTimer;
+const webcontainerPendingImportEvents = new Map();
+const collapsedArchives = new Set();
+let activeArchiveRoot = "";
+let selectedRunMode = "";
 
 function writeTerminal(text, newline = true) {
   const safeText = String(text)
@@ -212,6 +266,235 @@ function terminalNewline() {
   terminal.write("\r\n");
 }
 
+function createWebContainerFileTree() {
+  const tree = Object.create(null);
+  for (const file of state.files) {
+    const path = normalizeProjectPath(file.name);
+    if (!path) throw new Error(`WebContainer için güvenli olmayan dosya yolu: ${file.name}`);
+    const parts = path.split("/");
+    let directory = tree;
+    for (let index = 0; index < parts.length - 1; index++) {
+      const part = parts[index];
+      if (directory[part]?.file) throw new Error(`Dosya ve klasör yolu çakışıyor: ${file.name}`);
+      if (!directory[part]) directory[part] = { directory: Object.create(null) };
+      directory = directory[part].directory;
+    }
+    const filename = parts.at(-1);
+    if (directory[filename]?.directory) throw new Error(`Dosya ve klasör yolu çakışıyor: ${file.name}`);
+    directory[filename] = {
+      file: { contents: file.binary ? decodeBase64(file.content) : file.content }
+    };
+  }
+  return tree;
+}
+
+async function getWebContainer() {
+  if (!window.isSecureContext || !window.crossOriginIsolated) {
+    throw new Error("WebContainer HTTPS ve COOP/COEP başlıkları gerektirir. Tarayıcı desteğini ve site başlıklarını kontrol et.");
+  }
+  if (webcontainerInstance) return webcontainerInstance;
+  if (!webcontainerBootPromise) {
+    webcontainerBootPromise = (async () => {
+      const { WebContainer } = await import("@webcontainer/api");
+      webcontainerInstance = await WebContainer.boot({
+        coep: "require-corp",
+        workdirName: "coderun",
+        forwardPreviewErrors: true
+      });
+      webcontainerInstance.on("error", error => writeTerminal(`WebContainer hatası: ${error.message}`));
+      webcontainerInstance.on("server-ready", (port, url) => {
+        el.previewFrame.src = url;
+        writeTerminal(`Node önizleme sunucusu hazır · port ${port}`);
+      });
+      return webcontainerInstance;
+    })().catch(error => {
+      webcontainerBootPromise = undefined;
+      throw error;
+    });
+  }
+  return webcontainerBootPromise;
+}
+
+async function writeFileToWebContainer(file) {
+  if (!webcontainerInstance || !webcontainerWorkspaceMounted) return;
+  const path = normalizeProjectPath(file.name);
+  if (!path) throw new Error(`WebContainer için güvenli olmayan dosya yolu: ${file.name}`);
+  const parts = path.split("/");
+  if (parts.length > 1) {
+    await webcontainerInstance.fs.mkdir(`/${parts.slice(0, -1).join("/")}`, { recursive: true });
+  }
+  await webcontainerInstance.fs.writeFile(
+    `/${path}`,
+    file.binary ? decodeBase64(file.content) : file.content
+  );
+}
+
+function scheduleWebContainerFileSync(file) {
+  if (!webcontainerInstance || !webcontainerWorkspaceMounted) return;
+  webcontainerPendingFileSyncs.set(file.name, file);
+  window.clearTimeout(webcontainerFileSyncTimer);
+  webcontainerFileSyncTimer = window.setTimeout(flushWebContainerFileSync, 250);
+}
+
+function flushWebContainerFileSync() {
+  window.clearTimeout(webcontainerFileSyncTimer);
+  const files = [...webcontainerPendingFileSyncs.values()];
+  webcontainerPendingFileSyncs.clear();
+  webcontainerSyncChain = webcontainerSyncChain.then(async () => {
+    for (const file of files) {
+      try {
+        await writeFileToWebContainer(file);
+      } catch (error) {
+        writeTerminal(`WebContainer dosya eşitleme hatası: ${error.message}`);
+      }
+    }
+  });
+  return webcontainerSyncChain;
+}
+
+async function removeFileFromWebContainer(name) {
+  if (!webcontainerInstance || !webcontainerWorkspaceMounted) return;
+  const path = normalizeProjectPath(name);
+  if (!path) return;
+  webcontainerPendingFileSyncs.delete(name);
+  await flushWebContainerFileSync();
+  webcontainerSyncChain = webcontainerSyncChain.then(async () => {
+    try {
+      await webcontainerInstance.fs.rm(`/${path}`, { force: true });
+    } catch (error) {
+      writeTerminal(`WebContainer dosya silme hatası: ${error.message}`);
+    }
+  });
+  await webcontainerSyncChain;
+}
+
+function shouldImportWebContainerPath(path) {
+  const parts = path.split("/");
+  return !parts.some(part =>
+    ["node_modules", ".git", ".npm", ".yarn", ".pnpm-store", ".cache", ".vite", "dist", "coverage"].includes(part)
+  ) && !/^\.env(?:\..*)?$/i.test(parts.at(-1));
+}
+
+function watchWebContainerWorkspace(instance) {
+  if (webcontainerFsWatcher) return;
+  webcontainerFsWatcher = instance.fs.watch("/", { recursive: true }, (event, filename) => {
+    const rawPath = filename instanceof Uint8Array ? new TextDecoder().decode(filename) : filename;
+    const path = normalizeProjectPath(rawPath || "");
+    if (!path || !shouldImportWebContainerPath(path)) return;
+    webcontainerPendingImportEvents.set(path, event);
+    window.clearTimeout(webcontainerImportTimer);
+    webcontainerImportTimer = window.setTimeout(syncWebContainerChangesToWorkspace, 350);
+  });
+}
+
+async function syncWebContainerChangesToWorkspace() {
+  const changes = [...webcontainerPendingImportEvents];
+  webcontainerPendingImportEvents.clear();
+  for (const [path, event] of changes) {
+    try {
+      const bytes = await webcontainerInstance.fs.readFile(`/${path}`);
+      if (bytes.byteLength > 2 * 1024 * 1024) {
+        writeTerminal(`WebContainer dosyası 2 MB sınırını aştığı için Dosyalar listesine alınmadı: ${path}`);
+        continue;
+      }
+      const decoded = decodeFileBytes(bytes);
+      const existing = getFile(path);
+      if (existing?.content === decoded.content && existing.binary === decoded.binary) continue;
+      if (existing) {
+        Object.assign(existing, decoded);
+      } else {
+        const archive = state.files.find(file =>
+          file.projectArchive && path.startsWith(`${file.projectArchive}/`)
+        );
+        state.files.push({
+          name: path,
+          language: extensionLanguage(path),
+          ...(archive ? {
+            projectArchive: archive.projectArchive,
+            archiveLabel: archive.archiveLabel,
+            archivePath: path.slice(archive.projectArchive.length + 1)
+          } : {}),
+          ...decoded
+        });
+      }
+      if (state.activeFile === path && !decoded.binary) {
+        el.editor.value = decoded.content;
+        if (monacoEditor?.getValue() !== decoded.content) monacoEditor?.setValue(decoded.content);
+      }
+      renderFiles();
+      save();
+      writeTerminal(`Node terminalinden değişen dosya eşitlendi: ${path}`);
+    } catch (error) {
+      if (event === "rename" && error.code === "ENOENT") {
+        if (getFile(path)) deleteFile(path);
+      } else if (error.code !== "EISDIR" && error.code !== "ENOENT") {
+        writeTerminal(`WebContainer dosyası eşitlenemedi (${path}): ${error.message}`);
+      }
+    }
+  }
+}
+
+async function startWebContainerShell() {
+  if (webcontainerShell) return;
+  el.webcontainerButton.disabled = true;
+  el.webcontainerButton.textContent = "Başlatılıyor…";
+  showTerminal();
+  clearTerminal();
+  try {
+    const instance = await getWebContainer();
+    if (!webcontainerWorkspaceMounted) {
+      await instance.mount(createWebContainerFileTree());
+      webcontainerWorkspaceMounted = true;
+    }
+    watchWebContainerWorkspace(instance);
+    const process = await instance.spawn("jsh", {
+      terminal: { cols: terminal.cols, rows: terminal.rows },
+      env: { ...runtimeEnvironment }
+    });
+    webcontainerShell = process;
+    webcontainerInputWriter = process.input.getWriter();
+    terminal.options.disableStdin = false;
+    webcontainerInputListener = terminal.onData(data => {
+      const sendInput = () => webcontainerInputWriter?.write(data).catch(error => {
+        writeTerminal(`Node terminal girdi hatası: ${error.message}`);
+      });
+      if (/\r|\n/.test(data) && webcontainerPendingFileSyncs.size) {
+        flushWebContainerFileSync().then(sendInput);
+      } else {
+        sendInput();
+      }
+    });
+    el.webcontainerButton.textContent = "Node.js terminali açık";
+    writeTerminal("Node.js WebContainer hazır. Örnek: npm install · node script.js");
+    terminal.focus();
+
+    process.output.pipeTo(new WritableStream({
+      write(data) {
+        terminal.write(data);
+      }
+    })).catch(error => {
+      if (webcontainerShell === process) writeTerminal(`Node terminal çıktısı okunamadı: ${error.message}`);
+    });
+    process.exit.then(code => {
+      if (webcontainerShell !== process) return;
+      webcontainerShell = undefined;
+      webcontainerInputListener?.dispose();
+      webcontainerInputListener = undefined;
+      const writer = webcontainerInputWriter;
+      webcontainerInputWriter = undefined;
+      writer?.close().catch(() => {});
+      terminal.options.disableStdin = true;
+      el.webcontainerButton.disabled = false;
+      el.webcontainerButton.textContent = "Node.js terminalini başlat";
+      writeTerminal(`Node terminali kapandı · çıkış kodu ${code}`);
+    });
+  } catch (error) {
+    el.webcontainerButton.disabled = false;
+    el.webcontainerButton.textContent = "Node.js terminalini başlat";
+    writeTerminal(`WebContainer başlatılamadı: ${error.message}`);
+  }
+}
+
 function renderEditor() {
   const file = getFile(state.activeFile);
   editorRoot.render(React.createElement(CodeEditor, {
@@ -223,6 +506,7 @@ function renderEditor() {
         active.content = value;
         el.editor.value = value;
         el.editor.dispatchEvent(new Event("input"));
+        scheduleWebContainerFileSync(active);
         save();
     },
     onMount: (editor, monacoApi) => {
@@ -387,7 +671,11 @@ terminal = new Terminal({
 terminal.loadAddon(fitAddon);
 terminal.open(el.terminalOutput);
 fitAddon.fit();
-new ResizeObserver(() => fitAddon.fit()).observe(el.terminalOutput);
+new ResizeObserver(() => {
+  fitAddon.fit();
+  webcontainerShell?.resize({ cols: terminal.cols, rows: terminal.rows });
+}).observe(el.terminalOutput);
+el.webcontainerButton.addEventListener("click", startWebContainerShell);
 writeTerminal("coderun$ Çalıştırmaya hazır");
 
 function extensionLanguage(name) {
@@ -396,7 +684,12 @@ function extensionLanguage(name) {
     js: "JavaScript", ts: "TypeScript", py: "Python", java: "Java", c: "C", cpp: "C++",
     cs: "C#", go: "Go", rs: "Rust", swift: "Swift", kt: "Kotlin", php: "PHP", rb: "Ruby",
     html: "HTML", htm: "HTML", css: "CSS", xml: "XML", json: "JSON", yaml: "YAML", yml: "YAML",
-    md: "Markdown", sql: "SQL", graphql: "GraphQL", asm: "Assembly"
+    md: "Markdown", sql: "SQL", graphql: "GraphQL", gql: "GraphQL", asm: "Assembly",
+    sh: "Bash", bash: "Bash", bf: "Brainfuck", clj: "Clojure", cob: "COBOL", coffee: "CoffeeScript",
+    cr: "Crystal", dart: "Dart", ex: "Elixir", exs: "Elixir", erl: "Erlang", f: "Fortran",
+    f90: "Fortran", fs: "F#", fsi: "F#", fsx: "F#", vb: "Visual Basic", d: "D", cjam: "CJam",
+    groovy: "Groovy", hs: "Haskell", jl: "Julia", lua: "Lua", nim: "Nim", ml: "OCaml",
+    m: "Octave", pas: "Pascal", pl: "Perl", ps1: "PowerShell", r: "R", scala: "Scala"
   }[ext] || "Text";
 }
 
@@ -408,6 +701,34 @@ function getFile(name) {
   return state.files.find(file => file.name === name);
 }
 
+function fileTypeIcon(file) {
+  const extension = file.name.split(".").pop()?.toLowerCase() || "";
+  const labels = {
+    html: "<>", htm: "<>", css: "#", js: "JS", mjs: "JS", cjs: "JS", ts: "TS", jsx: "JSX", tsx: "TSX",
+    py: "PY", java: "JV", c: "C", h: "H", cpp: "C++", hpp: "H++", cs: "C#", go: "GO", rs: "RS",
+    json: "{}", xml: "XML", yaml: "YML", yml: "YML", md: "MD", sql: "SQL", svg: "SVG",
+    png: "IMG", jpg: "IMG", jpeg: "IMG", gif: "IMG", webp: "IMG", pdf: "PDF",
+    sh: "SH", txt: "TXT", zip: "ZIP"
+  };
+  return file.binary ? "BIN" : labels[extension] || extension.slice(0, 3).toUpperCase() || "TXT";
+}
+
+function displayFileName(file) {
+  return file.archivePath || file.name;
+}
+
+function renderFileRow(file, inArchive = false) {
+  return `
+    <div class="file-row ${inArchive ? "archive-file-row" : ""}">
+      <button class="file-item ${file.name === state.activeFile ? "active" : ""}" data-file="${escapeHtml(file.name)}" title="${escapeHtml(displayFileName(file))}">
+        <span class="file-icon">${escapeHtml(fileTypeIcon(file))}</span>
+        <span>${escapeHtml(displayFileName(file))}</span>
+      </button>
+      <button class="file-delete" data-delete-file="${escapeHtml(file.name)}" aria-label="${escapeHtml(displayFileName(file))} dosyasını sil" title="Dosyayı sil">×</button>
+    </div>
+  `;
+}
+
 function addFilesToWorkspace(files) {
   for (const file of files) {
     const existingIndex = state.files.findIndex(existing => existing.name === file.name);
@@ -416,24 +737,52 @@ function addFilesToWorkspace(files) {
     } else {
       state.files[existingIndex] = file;
     }
+    scheduleWebContainerFileSync(file);
   }
 }
 
 function renderFiles() {
-  el.fileTree.innerHTML = state.files.map(file => `
-    <div class="file-row">
-      <button class="file-item ${file.name === state.activeFile ? "active" : ""}" data-file="${escapeHtml(file.name)}">
-        <span class="file-icon">${escapeHtml(file.name.split(".").pop()?.slice(0,2).toUpperCase() || "TXT")}</span>
-        <span>${escapeHtml(file.name)}</span>
-      </button>
-      <button class="file-delete" data-delete-file="${escapeHtml(file.name)}" aria-label="${escapeHtml(file.name)} dosyasını sil" title="Dosyayı sil">×</button>
-    </div>
-  `).join("");
+  const archives = new Map();
+  const standaloneFiles = [];
+  for (const file of state.files) {
+    if (!file.projectArchive) {
+      standaloneFiles.push(file);
+      continue;
+    }
+    if (!archives.has(file.projectArchive)) {
+      archives.set(file.projectArchive, { label: file.archiveLabel, files: [] });
+    }
+    archives.get(file.projectArchive).files.push(file);
+  }
+  const archiveRows = [...archives].map(([root, archive]) => {
+    const collapsed = collapsedArchives.has(root);
+    return `
+      <div class="archive-group">
+        <button class="archive-heading ${root === activeArchiveRoot ? "active" : ""}" data-archive="${escapeHtml(root)}" aria-expanded="${!collapsed}">
+          <span class="archive-chevron">${collapsed ? "▸" : "▾"}</span>
+          <span class="file-icon archive-icon">ZIP</span>
+          <span class="archive-name" title="${escapeHtml(archive.label)}">${escapeHtml(archive.label)}</span>
+          <small>${archive.files.length}</small>
+        </button>
+        ${collapsed ? "" : `<div class="archive-children">${archive.files.map(file => renderFileRow(file, true)).join("")}</div>`}
+      </div>
+    `;
+  }).join("");
+  el.fileTree.innerHTML = standaloneFiles.map(file => renderFileRow(file)).join("") + archiveRows;
   el.fileTree.querySelectorAll(".file-item").forEach(button => {
     button.addEventListener("click", () => openFile(button.dataset.file));
   });
   el.fileTree.querySelectorAll(".file-delete").forEach(button => {
     button.addEventListener("click", () => requestDeleteFile(button.dataset.deleteFile, button));
+  });
+  el.fileTree.querySelectorAll(".archive-heading").forEach(button => {
+    button.addEventListener("click", () => {
+      const root = button.dataset.archive;
+      activeArchiveRoot = root;
+      if (collapsedArchives.has(root)) collapsedArchives.delete(root);
+      else collapsedArchives.add(root);
+      renderFiles();
+    });
   });
 }
 
@@ -461,6 +810,7 @@ function closeDeleteConfirmation() {
 function deleteFile(name) {
   const index = state.files.findIndex(file => file.name === name);
   if (index < 0) return;
+  removeFileFromWebContainer(name);
   state.files.splice(index, 1);
   state.openTabs = state.openTabs.filter(tab => tab !== name);
   if (state.activeFile === name) {
@@ -492,10 +842,19 @@ el.confirmDeleteFileButton.addEventListener("click", () => {
 function renderTabs() {
   el.tabbar.innerHTML = state.openTabs.map(name => `
     <button class="tab ${name === state.activeFile ? "active" : ""}" data-file="${escapeHtml(name)}">
-      <span>${escapeHtml(name)}</span>
+      <span>${escapeHtml(displayFileName(getFile(name) || { name }))}</span>
       <span class="tab-close" data-close="${escapeHtml(name)}">×</span>
     </button>
-  `).join("");
+  `).join("") + `
+    <div class="editor-history-actions">
+      <button type="button" data-editor-history="undo" title="Geri al" aria-label="Geri al">
+        <svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-2"/></svg>
+      </button>
+      <button type="button" data-editor-history="redo" title="İleri al" aria-label="İleri al">
+        <svg viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h2"/></svg>
+      </button>
+    </div>
+  `;
   el.tabbar.querySelectorAll(".tab").forEach(tab => {
     tab.addEventListener("click", event => {
       if (event.target.dataset.close) {
@@ -505,12 +864,20 @@ function renderTabs() {
       }
     });
   });
+  el.tabbar.querySelectorAll("[data-editor-history]").forEach(button => {
+    button.addEventListener("click", () => {
+      monacoEditor?.trigger("toolbar", button.dataset.editorHistory, null);
+      monacoEditor?.focus();
+    });
+  });
 }
 
 function openFile(name) {
   const file = getFile(name);
   if (!file) return;
   state.activeFile = name;
+  activeArchiveRoot = file.projectArchive || "";
+  selectedRunMode = "";
   if (!state.openTabs.includes(name)) state.openTabs.push(name);
   el.editor.value = file.content;
   el.editor.setSelectionRange(0, 0);
@@ -570,12 +937,17 @@ el.languageButton.addEventListener("click", event => {
 el.languageMenu.addEventListener("click", event => {
   const option = event.target.closest(".language-option");
   if (!option) return;
-  el.languageLabel.textContent = option.dataset.language;
   const file = getFile(state.activeFile);
-  if (file) {
+  selectedRunMode = option.dataset.language === "ZIP Projesi" ? "zip" : "";
+  if (selectedRunMode) {
+    el.languageLabel.textContent = "ZIP Projesi";
+  } else if (file) {
+    el.languageLabel.textContent = option.dataset.language;
     file.language = option.dataset.language;
     renderEditor();
     save();
+  } else {
+    el.languageLabel.textContent = option.dataset.language;
   }
   el.languageMenu.classList.remove("open");
 });
@@ -594,6 +966,33 @@ function shareWorkspace() {
   return shareUrl.toString();
 }
 
+async function downloadProjectFiles() {
+  if (!state.files.length) throw new Error("İndirilecek proje dosyası yok.");
+  const zip = new JSZip();
+  state.files.forEach(file => {
+    zip.file(file.name, file.binary ? decodeBase64(file.content) : file.content);
+  });
+  const blob = await zip.generateAsync({ type: "blob", compression: "DEFLATE" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "coderun.zip";
+  link.hidden = true;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+document.querySelector("#downloadProjectButton").addEventListener("click", async () => {
+  try {
+    await downloadProjectFiles();
+  } catch (error) {
+    showTerminal();
+    writeTerminal(`Proje ZIP'i indirilemedi: ${error.message}`);
+  }
+});
+
 el.shareButton.addEventListener("click", async () => {
   try {
     const url = shareWorkspace();
@@ -605,6 +1004,7 @@ el.shareButton.addEventListener("click", async () => {
 });
 
 const consoleBridge = `<script>(()=>{const send=(t,a)=>parent.postMessage({coderun:t,text:a.map(v=>{try{return typeof v==="object"?JSON.stringify(v):String(v)}catch{return String(v)}}).join(" ")},"*");["log","info","warn","error"].forEach(k=>{const o=console[k];console[k]=(...a)=>{send(k,a);o.apply(console,a)}});addEventListener("error",e=>send("error",[e.message]));addEventListener("unhandledrejection",e=>send("error",[e.reason]))})()<\/script>`;
+const previewEscapeBridge = `<script>document.addEventListener("keydown",event=>{if(event.key==="Escape")setTimeout(()=>parent.postMessage({coderunPreviewEscape:true},"*"),0)},true)<\/script>`;
 
 const assetMimeTypes = {
   avif: "image/avif", gif: "image/gif", ico: "image/x-icon", jpeg: "image/jpeg",
@@ -740,6 +1140,7 @@ function applyEnvironmentVariables() {
   closeEnvironmentModal();
   showTerminal();
   writeTerminal(`${Object.keys(runtimeEnvironment).length} environment değişkeni bu sekme için uygulandı; diske veya paylaşım bağlantısına kaydedilmedi.`);
+  if (webcontainerShell) writeTerminal("Açık Node shell'i eski env değerlerini kullanıyor; yeni değerler için shell'i `exit` ile kapatıp yeniden başlat.");
 }
 
 document.querySelector("#environmentButton").addEventListener("click", openEnvironmentModal);
@@ -773,8 +1174,8 @@ function buildPreview() {
     : state.files.find(f => /(^|\/)index\.html$/i.test(f.name));
   const safeJs = code => code.replace(/<\/script/gi, "<\\/script");
   const environmentScript = previewEnvironmentScript();
-  const tensorflowPreviewScript = '<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"><\/script>';
-  if (active?.language === "JavaScript" && !htmlFile) return `${environmentScript}${tensorflowPreviewScript}${consoleBridge}<script>${safeJs(active.content)}<\/script>`;
+  const tensorflowPreviewScript = '<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js" crossorigin="anonymous"><\/script>';
+  if (active?.language === "JavaScript" && !htmlFile) return `${environmentScript}${tensorflowPreviewScript}${consoleBridge}${previewEscapeBridge}<script>${safeJs(active.content)}<\/script>`;
   if (htmlFile) {
     const dir = htmlFile.name.includes("/") ? htmlFile.name.slice(0, htmlFile.name.lastIndexOf("/") + 1) : "";
     const find = ref => resolveProjectFile(dir, ref);
@@ -804,13 +1205,13 @@ function buildPreview() {
         return url ? `${name}="${url}"` : attribute;
       });
     if (/<head[^>]*>/i.test(html)) {
-      return html.replace(/<head[^>]*>/i, match => match + environmentScript + tensorflowPreviewScript + consoleBridge);
+      return html.replace(/<head[^>]*>/i, match => match + environmentScript + tensorflowPreviewScript + consoleBridge + previewEscapeBridge);
     }
-    return environmentScript + tensorflowPreviewScript + consoleBridge + html;
+    return environmentScript + tensorflowPreviewScript + consoleBridge + previewEscapeBridge + html;
   }
-  if (active?.language === "CSS") return `<style>${active.content}</style><main style="padding:32px;font-family:sans-serif"><h2>CSS Önizleme</h2></main>`;
-  if (active?.language === "Markdown") return `<pre style="padding:24px;font-family:monospace;white-space:pre-wrap">${escapeHtml(active.content)}</pre>`;
-  return `<pre style="padding:24px;font-family:monospace;white-space:pre-wrap">${escapeHtml(active?.content || "Önizleme bulunamadı.")}</pre>`;
+  if (active?.language === "CSS") return `${previewEscapeBridge}<style>${active.content}</style><main style="padding:32px;font-family:sans-serif"><h2>CSS Önizleme</h2></main>`;
+  if (active?.language === "Markdown") return `${previewEscapeBridge}<pre style="padding:24px;font-family:monospace;white-space:pre-wrap">${escapeHtml(active.content)}</pre>`;
+  return `${previewEscapeBridge}<pre style="padding:24px;font-family:monospace;white-space:pre-wrap">${escapeHtml(active?.content || "Önizleme bulunamadı.")}</pre>`;
 }
 
 window.addEventListener("message", event => {
@@ -845,7 +1246,7 @@ function writeRiskWarnings(content) {
   }
 }
 
-async function runWithPiston(file, language) {
+async function runWithPiston(file, language, projectFiles = [file]) {
   const runtime = PISTON_RUNTIMES[language];
   if (!runtime) {
     throw new Error(`${language} için Piston çalıştırma desteği yapılandırılmamış.`);
@@ -865,6 +1266,12 @@ async function runWithPiston(file, language) {
   const timeout = window.setTimeout(() => controller.abort(), 30_000);
   try {
     writeTerminal("Kaynak kod Piston API'ye gönderiliyor.");
+    const additionalFiles = projectFiles
+      .filter(projectFile => projectFile.name !== file.name && !projectFile.binary)
+      .map(projectFile => ({
+        name: projectFile.archivePath || displayFileName(projectFile),
+        content: projectFile.content
+      }));
     const response = await fetch(PISTON_URL, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -872,7 +1279,7 @@ async function runWithPiston(file, language) {
       body: JSON.stringify({
         language: runtime.language,
         version: runtime.version,
-        files: [{ name: runtime.filename, content: file.content }],
+        files: [{ name: runtime.filename, content: file.content }, ...additionalFiles],
         stdin: "",
         args: [],
         run_timeout: 10_000,
@@ -913,6 +1320,10 @@ async function runWithPiston(file, language) {
 
 async function runCode() {
   showTerminal();
+  if (selectedRunMode === "zip") {
+    await runZipProject();
+    return;
+  }
   const file = getFile(state.activeFile);
   const language = file?.language || el.languageLabel.textContent;
   if (!file) {
@@ -929,20 +1340,116 @@ async function runCode() {
   }
 }
 
+function shellQuote(value) {
+  return `'${value.replace(/'/g, "'\\''")}'`;
+}
+
+async function runZipProject() {
+  const activeFile = getFile(state.activeFile);
+  const archiveRoot = activeFile?.projectArchive || activeArchiveRoot;
+  const projectFiles = state.files.filter(file => file.projectArchive === archiveRoot);
+  if (!archiveRoot || !projectFiles.length) {
+    writeTerminal("ZIP projesi çalıştırmak için sol taraftan bir ZIP projesi aç.");
+    return;
+  }
+
+  const packageFile = projectFiles.find(file => file.archivePath.split("/").at(-1).toLowerCase() === "package.json");
+  if (packageFile) {
+    let packageData;
+    try {
+      packageData = JSON.parse(packageFile.content);
+    } catch (error) {
+      writeTerminal(`package.json okunamadı: ${error.message}`);
+      return;
+    }
+    if (!packageData || typeof packageData !== "object" || Array.isArray(packageData)) {
+      writeTerminal("package.json bir JSON nesnesi olmalı.");
+      return;
+    }
+    const packageRoot = packageFile.name.slice(0, packageFile.name.lastIndexOf("/"));
+    const scripts = packageData.scripts && typeof packageData.scripts === "object" ? packageData.scripts : {};
+    const fallbackFile = typeof packageData.main === "string" && packageData.main
+      ? packageData.main
+      : projectFiles.some(file => file.name === `${packageRoot}/index.js`) ? "index.js" : "";
+    const command = scripts.start ? "npm run start"
+      : scripts.dev ? "npm run dev"
+        : fallbackFile ? `node ${shellQuote(fallbackFile)}`
+          : "";
+    if (!command) {
+      writeTerminal("package.json içinde start/dev komutu veya çalıştırılabilir main dosyası bulunamadı.");
+      return;
+    }
+    showTerminal();
+    await startWebContainerShell();
+    if (!webcontainerInputWriter) {
+      writeTerminal("Node.js terminali başlatılamadığı için ZIP projesi çalıştırılamadı.");
+      return;
+    }
+    await flushWebContainerFileSync();
+    writeTerminal(`ZIP projesi başlatılıyor: ${packageFile.archiveLabel}`);
+    await webcontainerInputWriter.write(`cd ${shellQuote(packageRoot)} && npm install && ${command}\r`);
+    return;
+  }
+
+  const htmlEntry = projectFiles.find(file =>
+    file.archivePath.split("/").at(-1).toLowerCase() === "index.html" && !file.binary
+  ) || projectFiles.find(file => file.language === "HTML" && !file.binary);
+  const codeEntry = projectFiles.find(file =>
+    /^main\./i.test(file.archivePath.split("/").at(-1)) && PISTON_RUNTIMES[file.language] && !file.binary
+  ) || projectFiles.find(file => PISTON_RUNTIMES[file.language] && !file.binary)
+    || projectFiles.find(file => file.language === "JavaScript" && !file.binary);
+  const entry = htmlEntry || codeEntry;
+  if (!entry) {
+    writeTerminal("ZIP içinde çalıştırılabilir HTML, JavaScript veya desteklenen kaynak dosyası bulunamadı.");
+    return;
+  }
+  openFile(entry.name);
+  if (PISTON_RUNTIMES[entry.language]) {
+    await runWithPiston(entry, entry.language, projectFiles);
+  } else {
+    await runCode();
+  }
+}
+
 document.querySelector("#runButton").addEventListener("click", runCode);
 document.querySelector("#refreshPreview").addEventListener("click", () => {
   el.previewFrame.srcdoc = buildPreview();
 });
+let previewEscapeFromFrame = false;
+
+function setPreviewFullscreen(enabled) {
+  el.previewPane.classList.toggle("fullscreen", enabled);
+  const button = document.querySelector("#fullscreenPreview");
+  button.title = enabled ? "Tam ekrandan çık (Esc)" : "Tam ekran";
+  button.setAttribute("aria-label", button.title);
+  previewEscapeFromFrame = false;
+}
+
+function handlePreviewEscape(fromFrame = false) {
+  if (!el.previewPane.classList.contains("fullscreen")) return false;
+  if (fromFrame && !previewEscapeFromFrame) {
+    previewEscapeFromFrame = true;
+    return true;
+  }
+  setPreviewFullscreen(false);
+  return true;
+}
+
 document.querySelector("#fullscreenPreview").addEventListener("click", () => {
-  el.previewPane.classList.toggle("fullscreen");
+  setPreviewFullscreen(!el.previewPane.classList.contains("fullscreen"));
 });
 document.addEventListener("keydown", event => {
   if (event.key === "Escape") {
-    el.previewPane.classList.remove("fullscreen");
+    if (handlePreviewEscape(el.previewFrame === document.activeElement)) return;
     closeProjectModal();
     closeDeleteConfirmation();
     closeEnvironmentModal();
   }
+});
+
+window.addEventListener("message", event => {
+  if (event.source !== el.previewFrame.contentWindow || !event.data?.coderunPreviewEscape) return;
+  handlePreviewEscape(true);
 });
 
 document.querySelector("#terminalClose").addEventListener("click", () => {
@@ -1023,19 +1530,54 @@ async function readZipEntries(file) {
       ...decodeFileBytes(await entry.async("uint8array"))
     });
   }
+  for (const entry of imported) {
+    if (entry.language !== "Text" || entry.binary || entry.content.trim().length < 20) continue;
+    try {
+      const results = await detectLanguage(entry.content.slice(0, 100_000));
+      const best = results[0];
+      const detected = detectedLanguageNames[best?.languageId];
+      if (detected && best.confidence >= 0.35) entry.language = detected;
+    } catch (error) {
+      writeTerminal(`ZIP içindeki dosyanın dili algılanamadı (${entry.name}): ${error.message}`);
+      break;
+    }
+  }
   return imported;
 }
 
-async function importZip(file, replace = false) {
+function namespaceArchiveEntries(entries, filename, existingFiles = state.files) {
+  const rawName = (filename || "project.zip").split(/[\\/]/).pop().replace(/\.zip$/i, "").trim();
+  const base = normalizeProjectPath(rawName) || "project";
+  const usedRoots = new Set(existingFiles.map(file => file.projectArchive).filter(Boolean));
+  let root = base;
+  for (let suffix = 2; usedRoots.has(root); suffix++) root = `${base} (${suffix})`;
+  const label = `${root}.zip`;
+  return entries.map(file => ({
+    ...file,
+    name: normalizeProjectPath(`${root}/${file.name}`),
+    projectArchive: root,
+    archiveLabel: label,
+    archivePath: file.name
+  }));
+}
+
+async function importZip(file, replace = false, filename = file.name) {
   const imported = await readZipEntries(file);
   if (!imported.length) return;
+  const archivedFiles = namespaceArchiveEntries(imported, filename, replace ? [] : state.files);
   if (replace) {
-    state.files = imported;
+    const previousNames = state.files.map(existing => existing.name);
+    state.files = archivedFiles;
     state.openTabs = [];
+    for (const name of previousNames) {
+      if (!state.files.some(entry => entry.name === name)) await removeFileFromWebContainer(name);
+    }
+    archivedFiles.forEach(scheduleWebContainerFileSync);
+    await flushWebContainerFileSync();
   } else {
-    addFilesToWorkspace(imported);
+    addFilesToWorkspace(archivedFiles);
   }
-  openFile(imported[0].name);
+  openFile(archivedFiles[0].name);
 }
 
 const projectQueue = new Map();
@@ -1082,7 +1624,11 @@ async function processProjectFiles(files) {
     for (const file of files) {
       try {
         if (file.name.toLowerCase().endsWith(".zip")) {
-          const entries = await readZipEntries(file);
+          const entries = namespaceArchiveEntries(
+            await readZipEntries(file),
+            file.name,
+            [...state.files, ...projectQueue.values()]
+          );
           for (const entry of entries) projectQueue.set(entry.name, entry);
           queuedZipCount++;
         } else {
@@ -1121,7 +1667,7 @@ async function loadAndRunProject() {
       archive.file(file.name, file.binary ? decodeBase64(file.content) : file.content);
     }
     const combinedZip = await archive.generateAsync({ type: "blob", compression: "DEFLATE" });
-    await importZip(combinedZip, true);
+    await importZip(combinedZip, true, "project.zip");
 
     const entry = state.files.find(file => /(^|\/)index\.html$/i.test(file.name) && !file.binary)
       || state.files.find(file => file.language === "HTML" && !file.binary)
@@ -1140,6 +1686,8 @@ async function loadAndRunProject() {
     }
 
     openFile(entry.name);
+    selectedRunMode = "zip";
+    el.languageLabel.textContent = "ZIP Projesi";
     await runCode();
     writeTerminal(`${state.files.length} dosyalı birleştirilmiş proje yüklendi.`);
   } catch (error) {
@@ -1264,10 +1812,17 @@ document.querySelector("#zipInput").addEventListener("change", async event => {
 });
 
 document.querySelector("#newFileButton").addEventListener("click", () => {
-  const name = window.prompt("Dosya adı", "untitled.txt");
-  if (!name) return;
+  const requestedName = window.prompt("Dosya adı", "untitled.txt");
+  if (!requestedName) return;
+  const name = normalizeProjectPath(requestedName);
+  if (!name) {
+    writeTerminal("Geçersiz dosya yolu.");
+    return;
+  }
   if (getFile(name)) return openFile(name);
-  state.files.push({ name, language: extensionLanguage(name), content: "" });
+  const file = { name, language: extensionLanguage(name), content: "" };
+  state.files.push(file);
+  scheduleWebContainerFileSync(file);
   openFile(name);
 });
 
@@ -1300,16 +1855,7 @@ extensionManager = initExtensions({
     editorAutoIndent = enabled;
     monacoEditor?.updateOptions({ autoIndent: enabled ? "full" : "none" });
   },
-  applyContributions: applyExtensionContributions,
-  download: async () => {
-    const zip = new JSZip();
-    state.files.forEach(file => zip.file(file.name, file.binary ? decodeBase64(file.content) : file.content));
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(await zip.generateAsync({ type: "blob" }));
-    link.download = "coderun.zip";
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-  }
+  applyContributions: applyExtensionContributions
 });
 
 openFile(getFile(state.activeFile) ? state.activeFile : state.files[0].name);

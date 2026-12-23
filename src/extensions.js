@@ -159,8 +159,7 @@ export function initExtensions(api) {
       const hits = api.files().flatMap(f => f.content.split("\n").map((l, i) => /TODO|FIXME/.test(l) ? `${f.name}:${i + 1}  ${l.trim()}` : null).filter(Boolean));
       api.log(hits.join("\n") || "TODO bulunamadı");
     }],
-    ["uuid", "UUID Generator", "İmlece UUID ekler", () => put(crypto.randomUUID())],
-    ["download", "ZIP İndir", "Projeyi ZIP olarak indirir", () => api.download()]
+    ["uuid", "UUID Generator", "İmlece UUID ekler", () => put(crypto.randomUUID())]
   ];
 
   const bar = document.createElement("div");

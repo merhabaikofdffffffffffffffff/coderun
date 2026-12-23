@@ -31,6 +31,9 @@
           <button class="icon-button" id="extensionsButton" title="Uzantılar" aria-label="Uzantılar">
             <svg viewBox="0 0 24 24"><path d="M3 9h6v6H3zM3 15h6v6H3zM9 15h6v6H9zM14 3h7v7h-7z"/></svg>
           </button>
+          <button class="icon-button" id="downloadProjectButton" title="Proje ZIP'ini indir" aria-label="Proje ZIP'ini indir">
+            <svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5"/><path d="M5 17v3h14v-3"/></svg>
+          </button>
           <button class="icon-button share-button" id="shareButton" title="Dosyaları bağlantı olarak paylaş" aria-label="Dosyaları paylaş">
             <svg viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.7 10.7 6.6-4.4m-6.6 7 6.6 4.4"/></svg>
             <span>Paylaş</span>
@@ -75,6 +78,7 @@
               <div class="terminal-tabs">
                 <button class="active">TERMINAL OUTPUT</button>
               </div>
+              <button class="terminal-start" id="startWebContainerButton" type="button" title="Browser içi Node.js terminalini başlat">Node.js terminalini başlat</button>
               <button class="terminal-close" id="terminalClose" title="Terminali kapat">×</button>
             </div>
             <div class="terminal-output" id="terminalOutput" aria-label="Terminal output"></div>
@@ -152,7 +156,8 @@
           <button class="env-close" id="closeEnvironmentButton" aria-label="Kapat">×</button>
         </header>
         <div class="env-security-note">
-          Önizleme kodu bu değerleri okuyabilir ve ağa gönderebilir. Yalnızca güvendiğin kodda kullan.
+          Önizleme kodu ve Node terminalinde çalıştırdığın kod bu değerleri okuyabilir ve ağa gönderebilir. Yalnızca güvendiğin kodda kullan.
+          Node terminali başlatılırken mevcut değerler aktarılır; sonradan değiştirirsen shell'i yeniden başlat.
           Piston uzaktaki çalıştırıcısı değişkenleri desteklemediğinden, Python/C++/Java/Go/TypeScript çalıştırmalarına gönderilmez.
         </div>
         <div class="env-rows" id="environmentRows"></div>
