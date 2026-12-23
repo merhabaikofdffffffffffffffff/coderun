@@ -20,6 +20,10 @@
             <svg viewBox="0 0 24 24"><path d="M3 6.5A2.5 2.5 0 0 1 5.5 4H9l2 2h7.5A2.5 2.5 0 0 1 21 8.5v8A2.5 2.5 0 0 1 18.5 19h-13A2.5 2.5 0 0 1 3 16.5v-10Z"/><path d="M3 9h18"/></svg>
             <span class="file-select-label">Dosya ekle</span>
           </button>
+          <button class="icon-button project-button" id="openProjectButton" title="Birden fazla dosya ve ZIP ile proje çalıştır" aria-label="Çoklu dosya projesi">
+            <svg viewBox="0 0 24 24"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H10l2 2h6.5A2.5 2.5 0 0 1 21 9.5v8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z"/><path d="M12 11v6m-3-3h6"/></svg>
+            <span>Çoklu proje</span>
+          </button>
           <button class="icon-button" id="openZipButton" title="ZIP aç" aria-label="ZIP aç">
             <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M9 13h6M9 17h6M12 13v4"/></svg>
           </button>
@@ -92,6 +96,38 @@
           <iframe id="previewFrame" title="Kod önizleme" sandbox="allow-scripts allow-modals allow-forms"></iframe>
         </section>
       </main>
+    </div>
+    <input id="projectFilesInput" type="file" multiple hidden />
+    <input id="projectZipsInput" type="file" accept=".zip,application/zip" multiple hidden />
+    <input id="projectFolderInput" type="file" webkitdirectory multiple hidden />
+    <div class="project-modal" id="projectModal" aria-hidden="true">
+      <section class="project-dialog" role="dialog" aria-modal="true" aria-labelledby="projectTitle">
+        <header class="project-dialog-header">
+          <div>
+            <h2 id="projectTitle">Çoklu dosya projesi</h2>
+            <p>Dosya, klasör ve istediğin kadar ZIP ekle; hepsini tek proje olarak açıp çalıştır.</p>
+          </div>
+          <button class="project-modal-close" id="closeProjectButton" aria-label="Kapat">×</button>
+        </header>
+        <div class="project-pickers">
+          <button id="addProjectFilesButton">Dosya ekle</button>
+          <button id="addProjectFolderButton">Klasör ekle</button>
+          <button id="addProjectZipsButton">ZIP ekle</button>
+        </div>
+        <div class="project-dropzone" id="projectDropzone">
+          Dosyaları veya birden fazla ZIP'i buraya sürükleyip bırak
+        </div>
+        <div class="project-queue-heading">
+          <span id="projectQueueSummary">Henüz dosya eklenmedi</span>
+          <button id="clearProjectQueueButton" disabled>Temizle</button>
+        </div>
+        <div class="project-queue" id="projectQueue"></div>
+        <p class="project-note">Aynı dosya yolu birden fazla kez eklenirse son eklenen dosya kullanılır. Birleştirilen ZIP geçici olarak bu tarayıcıda hazırlanır.</p>
+        <footer class="project-dialog-footer">
+          <button class="project-cancel" id="cancelProjectButton">İptal</button>
+          <button class="run-button" id="loadAndRunProjectButton" disabled>ZIP oluştur ve çalıştır</button>
+        </footer>
+      </section>
     </div>
     <script type="module" src="/src/main.js"></script>
   </body>

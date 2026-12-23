@@ -40,7 +40,7 @@ const themes = {
   }
 };
 
-export default function CodeEditor({ file, shadowEditor, onChange, onMount, onSelectionChange }) {
+export default function CodeEditor({ file, shadowEditor, onChange, onMount, onSelectionChange, onPaste }) {
   const editorRef = useRef(null);
 
   useEffect(() => {
@@ -96,6 +96,7 @@ export default function CodeEditor({ file, shadowEditor, onChange, onMount, onSe
             );
           }
         });
+        editor.onDidPaste(() => onPaste?.(editor.getValue()));
       }}
       onChange={value => onChange(value ?? "")}
     />

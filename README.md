@@ -22,6 +22,13 @@ npx wrangler deploy --assets ./dist
 
 For local development, run `npm ci` and then `npm run dev`.
 
+## Multi-file projects
+
+Use **Çoklu proje** to add files, folders, and multiple ZIP archives to one
+project. Choose **ZIP oluştur ve çalıştır** to combine the queued contents into
+a single ZIP, load it in the file explorer, and run its HTML entry page or a
+supported source file. Duplicate paths use the last-added file.
+
 ## Code execution
 
 Python, C++, Java, Go, and TypeScript execution sends source code to the Piston
@@ -29,3 +36,26 @@ execute API. The public Piston API currently requires whitelist access. Use an
 approved endpoint or a self-hosted Piston instance and set
 `VITE_PISTON_API_URL` to its `/api/v2/piston/execute` URL in the build
 environment. Source code is sent to that endpoint when **Çalıştır** is used.
+
+## Language detection and TensorFlow.js
+
+Pasting at least 20 characters of source code into the Monaco editor lazily loads
+the TensorFlow.js backend and the VS Code language-detection model. The selected
+language changes when the model reports a supported language with sufficient
+confidence. WebGL is preferred; CPU is used when WebGL is unavailable. The
+JavaScript/HTML preview also exposes TensorFlow.js as `tf` using the pinned
+jsDelivr script, loaded only when the preview runs.
+
+Before running code, CodeRun checks for a few recognizable infinite-loop and
+very-large-allocation patterns and prints yellow warnings. This is a lightweight
+heuristic, not a security analysis or execution limit.
+
+## Open VSX and VSIX files
+
+The Extensions panel searches Open VSX through the Worker's fixed
+`/api/extensions/search` route and downloads packages through
+`/api/extensions/download`. These endpoints only contact `open-vsx.org`; they
+do not accept arbitrary proxy URLs. The panel can also inspect a local `.vsix`
+file. It applies supported JSON themes and snippets only. Extension JavaScript,
+commands, language servers, and grammars are not activated or executed in the
+browser.

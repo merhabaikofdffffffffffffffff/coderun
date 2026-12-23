@@ -8,6 +8,7 @@ import CodeEditor from "./code-editor.jsx";
 import "@xterm/xterm/css/xterm.css";
 import "./styles.css";
 import { initExtensions } from "./extensions.js";
+import { detectLanguage } from "./language-detection.js";
 
 const PISTON_URL = import.meta.env.VITE_PISTON_API_URL || "https://emkc.org/api/v2/piston/execute";
 const PISTON_RUNTIMES = {
@@ -31,6 +32,15 @@ const languages = [
   "Para birimi kodları (ISO 4217)","Ülke kodları (ISO 3166)","Finansal kodlar (IBAN, SWIFT, ISIN)",
   "Ürün ve yayın kodları (SKU, GTIN, ISBN, ISSN)","Hastalık ve faaliyet kodları (ICD-10, NACE)"
 ];
+
+const detectedLanguageNames = {
+  asm: "Assembly", bat: "C", c: "C", cpp: "C++", cs: "C#", csharp: "C#", css: "CSS",
+  go: "Go", graphql: "GraphQL", h: "C", html: "HTML", java: "Java",
+  javascript: "JavaScript", json: "JSON", kotlin: "Kotlin", markdown: "Markdown",
+  php: "PHP", py: "Python", python: "Python", rb: "Ruby", rs: "Rust", rust: "Rust",
+  sql: "SQL", swift: "Swift", ts: "TypeScript", typescript: "TypeScript",
+  xml: "XML", yaml: "YAML"
+};
 
 const starterFiles = [
   { name: "index.html", language: "HTML", content: `<!doctype html>
@@ -153,7 +163,13 @@ const el = {
   previewPane: document.querySelector("#previewPane"),
   terminal: document.querySelector("#terminal"),
   terminalOutput: document.querySelector("#terminalOutput"),
-  shareButton: document.querySelector("#shareButton")
+  shareButton: document.querySelector("#shareButton"),
+  projectModal: document.querySelector("#projectModal"),
+  projectDropzone: document.querySelector("#projectDropzone"),
+  projectQueue: document.querySelector("#projectQueue"),
+  projectQueueSummary: document.querySelector("#projectQueueSummary"),
+  projectRunButton: document.querySelector("#loadAndRunProjectButton"),
+  clearProjectQueueButton: document.querySelector("#clearProjectQueueButton")
 };
 
 const editorRoot = createRoot(el.monacoMount);
@@ -165,6 +181,11 @@ let editorAutoClosing = false;
 let editorAutoIndent = false;
 let terminal;
 const fitAddon = new FitAddon();
+let pasteDetectionTimer;
+let pasteDetectionRequest = 0;
+let extensionManager;
+const installedExtensionContributions = new Map();
+let extensionSnippetProviders = [];
 
 function writeTerminal(text, newline = true) {
   const safeText = String(text)
@@ -203,7 +224,7 @@ function renderEditor() {
         ? "vs"
         : editorTheme === "dracula" || editorTheme === "monokai"
           ? `coderun-${editorTheme}`
-          : "vs-dark";
+          : editorTheme;
       monaco.editor.setTheme(themeName);
       editor.updateOptions({
         wordWrap: editorWordWrap,
@@ -211,12 +232,136 @@ function renderEditor() {
         autoClosingQuotes: editorAutoClosing ? "always" : "never",
         autoIndent: editorAutoIndent ? "full" : "none"
       });
+      extensionManager?.applySavedContributions();
     },
+    onPaste: content => scheduleLanguageDetection(content, state.activeFile),
     onSelectionChange: (start, end) => {
         el.editor.setSelectionRange(start, end);
         el.editor.dispatchEvent(new Event("keyup"));
     }
   }));
+}
+
+function scheduleLanguageDetection(content, fileName) {
+  window.clearTimeout(pasteDetectionTimer);
+  const request = ++pasteDetectionRequest;
+  pasteDetectionTimer = window.setTimeout(async () => {
+    if (content.trim().length < 20) return;
+    try {
+      const results = await detectLanguage(content);
+      if (request !== pasteDetectionRequest || state.activeFile !== fileName) return;
+      const best = results[0];
+      const nextLanguage = detectedLanguageNames[best?.languageId];
+      if (!nextLanguage || best.confidence < 0.35) return;
+      const file = getFile(fileName);
+      if (!file || file.language === nextLanguage) return;
+      file.language = nextLanguage;
+      el.languageLabel.textContent = nextLanguage;
+      renderEditor();
+      renderFiles();
+      save();
+      writeTerminal(`Dil algılandı: ${nextLanguage} (${Math.round(best.confidence * 100)}% güven).`);
+    } catch (error) {
+      writeTerminal(`Dil algılama kullanılamıyor: ${error.message}`);
+    }
+  }, 350);
+}
+
+function applyExtensionContributions(contribution, activateTheme = false) {
+  if (!contribution || typeof contribution.id !== "string" ||
+    !Array.isArray(contribution.themes) || !Array.isArray(contribution.snippets)) {
+    throw new Error("Uzantının güvenli tema/snippet verileri geçersiz.");
+  }
+  installedExtensionContributions.set(contribution.id, contribution);
+  if (!monaco) return;
+
+  extensionSnippetProviders.forEach(provider => provider.dispose());
+  extensionSnippetProviders = [];
+  let firstNewTheme;
+  for (const [extensionId, extension] of installedExtensionContributions) {
+    extension.themes.forEach((theme, index) => {
+      if (!theme || typeof theme.label !== "string") return;
+      const themeId = `vsix-${extensionId}-${index}`.replace(/[^a-zA-Z0-9_-]/g, "-").slice(0, 100);
+      const colors = Object.fromEntries(
+        Object.entries(theme.colors || {})
+          .filter(([key, value]) =>
+            /^[a-zA-Z0-9._-]{1,120}$/.test(key) &&
+            typeof value === "string" &&
+            /^(#[0-9a-f]{3,8}|rgba?\([\d.,%\s]+\)|hsla?\([\d.,%\s]+\)|transparent)$/i.test(value)
+          )
+          .slice(0, 500)
+      );
+      const rules = (Array.isArray(theme.tokenColors) ? theme.tokenColors : []).slice(0, 2000).flatMap(token => {
+        if (!token || typeof token !== "object" || !token.settings || typeof token.settings !== "object") return [];
+        const scopes = Array.isArray(token.scope) ? token.scope : [token.scope];
+        const tokenName = scopes.filter(scope => typeof scope === "string").slice(0, 30).join(" ");
+        if (!tokenName) return [];
+        const rule = { token: tokenName.slice(0, 500) };
+        if (typeof token.settings.foreground === "string" &&
+          /^#?[0-9a-f]{3,8}$/i.test(token.settings.foreground)) {
+          rule.foreground = token.settings.foreground.replace(/^#/, "");
+        }
+        const styles = String(token.settings.fontStyle || "").split(/\s+/)
+          .filter(style => ["italic", "bold", "underline", "strikethrough"].includes(style));
+        if (styles.length) rule.fontStyle = styles.join(" ");
+        return [rule];
+      });
+      monaco.editor.defineTheme(themeId, {
+        base: /light/i.test(theme.uiTheme) ? "vs" : "vs-dark",
+        inherit: true,
+        rules,
+        colors
+      });
+      if (activateTheme && !firstNewTheme) firstNewTheme = themeId;
+    });
+  }
+
+  const languageIds = {
+    javascript: "javascript", javascriptreact: "javascript", typescript: "typescript",
+    typescriptreact: "typescript", python: "python", py: "python", c: "c", cpp: "cpp",
+    "c++": "cpp", csharp: "csharp", java: "java", go: "go", rust: "rust", swift: "swift",
+    kotlin: "kotlin", php: "php", ruby: "ruby", html: "html", css: "css", json: "json",
+    yaml: "yaml", markdown: "markdown", sql: "sql", xml: "xml"
+  };
+  for (const extension of installedExtensionContributions.values()) {
+    for (const contribution of extension.snippets) {
+      if (!Array.isArray(contribution.languages) || !Array.isArray(contribution.items)) continue;
+      for (const language of contribution.languages) {
+        const languageId = languageIds[String(language).toLowerCase()];
+        if (!languageId) continue;
+        const items = contribution.items.slice(0, 500).filter(item =>
+          typeof item.name === "string" && Array.isArray(item.prefixes) &&
+          typeof item.body === "string"
+        );
+        if (!items.length) continue;
+        extensionSnippetProviders.push(monaco.languages.registerCompletionItemProvider(languageId, {
+          provideCompletionItems(model, position) {
+            const word = model.getWordUntilPosition(position);
+            const range = {
+              startLineNumber: position.lineNumber,
+              endLineNumber: position.lineNumber,
+              startColumn: word.startColumn,
+              endColumn: word.endColumn
+            };
+            const suggestions = items.flatMap(item => item.prefixes.map(prefix => ({
+              label: prefix,
+              detail: item.description || item.name,
+              kind: monaco.languages.CompletionItemKind.Snippet,
+              insertText: item.body,
+              insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+              range
+            })));
+            return { suggestions };
+          }
+        }));
+      }
+    }
+  }
+
+  if (firstNewTheme) {
+    editorTheme = firstNewTheme;
+    monaco.editor.setTheme(firstNewTheme);
+  }
 }
 
 terminal = new Terminal({
@@ -395,20 +540,80 @@ el.shareButton.addEventListener("click", async () => {
 
 const consoleBridge = `<script>(()=>{const send=(t,a)=>parent.postMessage({coderun:t,text:a.map(v=>{try{return typeof v==="object"?JSON.stringify(v):String(v)}catch{return String(v)}}).join(" ")},"*");["log","info","warn","error"].forEach(k=>{const o=console[k];console[k]=(...a)=>{send(k,a);o.apply(console,a)}});addEventListener("error",e=>send("error",[e.message]));addEventListener("unhandledrejection",e=>send("error",[e.reason]))})()<\/script>`;
 
+const assetMimeTypes = {
+  avif: "image/avif", gif: "image/gif", ico: "image/x-icon", jpeg: "image/jpeg",
+  jpg: "image/jpeg", mp3: "audio/mpeg", mp4: "video/mp4", otf: "font/otf",
+  pdf: "application/pdf", png: "image/png", svg: "image/svg+xml", ttf: "font/ttf",
+  txt: "text/plain", wav: "audio/wav", webm: "video/webm", webp: "image/webp",
+  woff: "font/woff", woff2: "font/woff2"
+};
+
+function resolveProjectFile(directory, reference) {
+  if (/^(?:[a-z]+:|\/\/|#)/i.test(reference)) return undefined;
+  let pathname;
+  try {
+    pathname = decodeURIComponent(reference.split(/[?#]/, 1)[0]);
+  } catch {
+    return undefined;
+  }
+  const parts = pathname.startsWith("/") ? [] : directory.split("/").filter(Boolean);
+  for (const part of pathname.replace(/^\/+/, "").split("/")) {
+    if (!part || part === ".") continue;
+    if (part === "..") parts.pop();
+    else parts.push(part);
+  }
+  return getFile(parts.join("/"));
+}
+
+function assetDataUrl(file) {
+  if (!file) return undefined;
+  const extension = file.name.split(".").pop()?.toLowerCase();
+  const mime = assetMimeTypes[extension];
+  if (!mime) return undefined;
+  if (file.binary) return `data:${mime};base64,${file.content}`;
+  if (extension === "svg") return `data:${mime},${encodeURIComponent(file.content)}`;
+  return undefined;
+}
+
 function buildPreview() {
   const active = getFile(state.activeFile);
   const htmlFile = active?.language === "HTML" ? active
     : state.files.find(f => /(^|\/)index\.html$/i.test(f.name));
   const safeJs = code => code.replace(/<\/script/gi, "<\\/script");
-  if (active?.language === "JavaScript" && !htmlFile) return `${consoleBridge}<script>${safeJs(active.content)}<\/script>`;
+  const tensorflowPreviewScript = '<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"><\/script>';
+  if (active?.language === "JavaScript" && !htmlFile) return `${tensorflowPreviewScript}${consoleBridge}<script>${safeJs(active.content)}<\/script>`;
   if (htmlFile) {
-    const dir = htmlFile.name.slice(0, htmlFile.name.lastIndexOf("/") + 1);
-    const find = ref => getFile(dir + ref.replace(/^\.\//, ""));
+    const dir = htmlFile.name.includes("/") ? htmlFile.name.slice(0, htmlFile.name.lastIndexOf("/") + 1) : "";
+    const find = ref => resolveProjectFile(dir, ref);
+    const inlineCssAssets = (css, baseDir) => css.replace(/url\((["']?)(.*?)\1\)/gi, (match, quote, reference) => {
+      const url = assetDataUrl(resolveProjectFile(baseDir, reference));
+      return url ? `url("${url}")` : match;
+    });
     // Fonksiyonla değiştirme: içerikteki $& gibi diziler bozulmasın
     const html = htmlFile.content
-      .replace(/<link\b[^>]*?href=["']([^"']+\.css)["'][^>]*>/gi, (tag, ref) => find(ref) ? `<style>${find(ref).content}</style>` : tag)
-      .replace(/<script\b[^>]*?src=["']([^"']+\.js)["'][^>]*>\s*<\/script>/gi, (tag, ref) => find(ref) ? `<script${/type=["']module/i.test(tag) ? ' type="module"' : ""}>${safeJs(find(ref).content)}<\/script>` : tag);
-    return /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, m => m + consoleBridge) : consoleBridge + html;
+      .replace(/<link\b[^>]*?href=["']([^"']+\.css)["'][^>]*>/gi, (tag, ref) => {
+        const css = find(ref);
+        if (!css || css.binary) return tag;
+        const cssDir = css.name.includes("/") ? css.name.slice(0, css.name.lastIndexOf("/") + 1) : "";
+        return `<style>${inlineCssAssets(css.content, cssDir)}</style>`;
+      })
+      .replace(/<script\b[^>]*?src=["']([^"']+\.js)["'][^>]*>\s*<\/script>/gi, (tag, ref) => {
+        const script = find(ref);
+        return script && !script.binary
+          ? `<script${/type=["']module/i.test(tag) ? ' type="module"' : ""}>${safeJs(script.content)}<\/script>`
+          : tag;
+      })
+      .replace(/<style\b([^>]*)>([\s\S]*?)<\/style>/gi, (tag, attributes, css) =>
+        `<style${attributes}>${inlineCssAssets(css, dir)}</style>`
+      )
+      .replace(/\b(src|poster|href)=["']([^"']+)["']/gi, (attribute, name, reference) => {
+        const url = assetDataUrl(find(reference));
+        return url ? `${name}="${url}"` : attribute;
+      });
+    if (/<head[^>]*>/i.test(html)) {
+      return html.replace(/<head[^>]*>/i, match => match + tensorflowPreviewScript + consoleBridge);
+    }
+    return tensorflowPreviewScript + consoleBridge + html;
   }
   if (active?.language === "CSS") return `<style>${active.content}</style><main style="padding:32px;font-family:sans-serif"><h2>CSS Önizleme</h2></main>`;
   if (active?.language === "Markdown") return `<pre style="padding:24px;font-family:monospace;white-space:pre-wrap">${escapeHtml(active.content)}</pre>`;
@@ -425,6 +630,28 @@ function showTerminal() {
   document.querySelector(".editor-pane").style.gridTemplateRows = "";
 }
 
+function riskWarningsForCode(content) {
+  const warnings = [];
+  if (/\bwhile\s*\(\s*(?:true|1)\s*\)|\bwhile\s+True\s*:|for\s*\(\s*;\s*;\s*\)/i.test(content)) {
+    warnings.push("Sonsuz döngü olabilecek bir ifade bulundu; çalıştırma zaman aşımına uğrayabilir.");
+  }
+  const largeSize = "(?:\\d{8,}|\\d+(?:\\.\\d+)?\\s*[eE]\\s*[7-9]\\d*)";
+  if (new RegExp(`\\bnew\\s+(?:Array|(?:Uint|Int|Float|BigInt)\\w*Array)\\s*\\(\\s*${largeSize}`, "i").test(content)
+    || new RegExp(`\\bArray\\.from\\s*\\(\\s*\\{\\s*length\\s*:\\s*${largeSize}`, "i").test(content)
+    || new RegExp(`\\bnew\\s+[A-Za-z_$][\\w.$]*\\s*\\[\\s*${largeSize}\\s*\\]`, "i").test(content)
+    || new RegExp(`\\bmalloc\\s*\\(\\s*${largeSize}`, "i").test(content)
+    || new RegExp(`\\bcalloc\\s*\\(\\s*\\d+\\s*,\\s*${largeSize}`, "i").test(content)) {
+    warnings.push("Çok büyük bir dizi/tampon ayırma girişimi bulundu; bellek tüketimi yüksek olabilir.");
+  }
+  return warnings;
+}
+
+function writeRiskWarnings(content) {
+  for (const warning of riskWarningsForCode(content)) {
+    writeTerminal(`\x1b[33mUyarı: ${warning}\x1b[0m`);
+  }
+}
+
 async function runWithPiston(file, language) {
   const runtime = PISTON_RUNTIMES[language];
   if (!runtime) {
@@ -434,6 +661,7 @@ async function runWithPiston(file, language) {
   runButton.disabled = true;
   runButton.setAttribute("aria-busy", "true");
   clearTerminal();
+  writeRiskWarnings(file.content);
   writeTerminal(`coderun$ ${language} çalıştırılıyor...`);
   const controller = new AbortController();
   const timeout = window.setTimeout(() => controller.abort(), 30_000);
@@ -497,6 +725,7 @@ async function runCode() {
     await runWithPiston(file, language);
   } else {
     clearTerminal();
+    writeRiskWarnings(file.content);
     el.previewFrame.srcdoc = buildPreview();
     writeTerminal(`coderun$ ${language} önizlemesi yenilendi.`);
   }
@@ -510,7 +739,10 @@ document.querySelector("#fullscreenPreview").addEventListener("click", () => {
   el.previewPane.classList.toggle("fullscreen");
 });
 document.addEventListener("keydown", event => {
-  if (event.key === "Escape") el.previewPane.classList.remove("fullscreen");
+  if (event.key === "Escape") {
+    el.previewPane.classList.remove("fullscreen");
+    closeProjectModal();
+  }
 });
 
 document.querySelector("#terminalClose").addEventListener("click", () => {
@@ -542,14 +774,60 @@ document.addEventListener("dragleave", event => {
   }
 });
 
-async function importZip(file, replace = false) {
+function normalizeProjectPath(path) {
+  const parts = path.replace(/\\/g, "/").split("/");
+  if (parts.some(part => part === "..")) return "";
+  return parts.filter(part => part && part !== ".").join("/");
+}
+
+function encodeBase64(bytes) {
+  let binary = "";
+  for (let index = 0; index < bytes.length; index += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000));
+  }
+  return btoa(binary);
+}
+
+function decodeBase64(value) {
+  const binary = atob(value);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
+  return bytes;
+}
+
+function decodeFileBytes(bytes) {
+  try {
+    const content = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    if (content.includes("\0")) throw new Error("Binary file");
+    return { content, binary: false };
+  } catch {
+    return { content: encodeBase64(bytes), binary: true };
+  }
+}
+
+async function readBrowserFile(file, name = file.name) {
+  const decoded = decodeFileBytes(new Uint8Array(await file.arrayBuffer()));
+  return { name, language: extensionLanguage(name), ...decoded };
+}
+
+async function readZipEntries(file) {
   const zip = await JSZip.loadAsync(file);
   const imported = [];
   for (const [path, entry] of Object.entries(zip.files)) {
-    if (entry.dir || /__MACOSX|(^|\/)(node_modules|\.git)\//.test(path)) continue;
-    if (/\.(png|jpe?g|gif|webp|ico|pdf|woff2?|ttf|eot|zip|exe|mp[34])$/i.test(path)) continue;
-    imported.push({ name: path, language: extensionLanguage(path), content: await entry.async("text") });
+    if (entry.dir || /(^|\/)(__MACOSX|\.git)(\/|$)/.test(path)) continue;
+    const name = normalizeProjectPath(entry.unsafeOriginalName || path);
+    if (!name) continue;
+    imported.push({
+      name,
+      language: extensionLanguage(name),
+      ...decodeFileBytes(await entry.async("uint8array"))
+    });
   }
+  return imported;
+}
+
+async function importZip(file, replace = false) {
+  const imported = await readZipEntries(file);
   if (!imported.length) return;
   if (replace) {
     state.files = imported;
@@ -559,6 +837,177 @@ async function importZip(file, replace = false) {
   }
   openFile(imported[0].name);
 }
+
+const projectQueue = new Map();
+let queuedZipCount = 0;
+let projectQueueBusy = false;
+let projectFileProcessing = Promise.resolve();
+
+function renderProjectQueue() {
+  const files = [...projectQueue.values()];
+  el.projectQueueSummary.textContent = files.length
+    ? `${files.length} dosya · ${queuedZipCount} ZIP`
+    : "Henüz dosya eklenmedi";
+  el.projectRunButton.disabled = files.length === 0 || projectQueueBusy;
+  el.clearProjectQueueButton.disabled = files.length === 0 || projectQueueBusy;
+  for (const id of ["addProjectFilesButton", "addProjectFolderButton", "addProjectZipsButton"]) {
+    document.querySelector(`#${id}`).disabled = projectQueueBusy;
+  }
+  el.projectQueue.innerHTML = files.length
+    ? files.map(file => `
+      <div class="project-queue-item">
+        <span>${file.binary ? "BIN" : escapeHtml(file.language.slice(0, 3).toUpperCase())}</span>
+        <span title="${escapeHtml(file.name)}">${escapeHtml(file.name)}</span>
+        <small>${file.binary ? "binary" : "source"}</small>
+        <button class="project-queue-remove" data-remove="${escapeHtml(file.name)}" aria-label="${escapeHtml(file.name)} dosyasını kaldır">×</button>
+      </div>
+    `).join("")
+    : '<div class="project-queue-empty">Eklenen dosyalar ve ZIP içerikleri burada listelenir.</div>';
+}
+
+function openProjectModal() {
+  el.projectModal.classList.add("open");
+  el.projectModal.setAttribute("aria-hidden", "false");
+}
+
+function closeProjectModal() {
+  el.projectModal.classList.remove("open");
+  el.projectModal.setAttribute("aria-hidden", "true");
+}
+
+async function processProjectFiles(files) {
+  projectQueueBusy = true;
+  renderProjectQueue();
+  try {
+    for (const file of files) {
+      try {
+        if (file.name.toLowerCase().endsWith(".zip")) {
+          const entries = await readZipEntries(file);
+          for (const entry of entries) projectQueue.set(entry.name, entry);
+          queuedZipCount++;
+        } else {
+          const name = normalizeProjectPath(file.webkitRelativePath || file.name);
+          if (!name) {
+            writeTerminal(`Güvenli olmayan dosya yolu atlandı: ${file.name}`);
+            continue;
+          }
+          projectQueue.set(name, await readBrowserFile(file, name));
+        }
+      } catch (error) {
+        writeTerminal(`${file.name} eklenemedi: ${error.message}`);
+      }
+    }
+  } finally {
+    projectQueueBusy = false;
+    renderProjectQueue();
+  }
+}
+
+function queueProjectFiles(files) {
+  const operation = projectFileProcessing.then(() => processProjectFiles([...files]));
+  projectFileProcessing = operation.catch(error => {
+    writeTerminal(`Dosyalar işlenemedi: ${error.message}`);
+  });
+  return operation;
+}
+
+async function loadAndRunProject() {
+  if (!projectQueue.size || projectQueueBusy) return;
+  el.projectRunButton.disabled = true;
+  el.projectRunButton.textContent = "Proje hazırlanıyor…";
+  try {
+    const archive = new JSZip();
+    for (const file of projectQueue.values()) {
+      archive.file(file.name, file.binary ? decodeBase64(file.content) : file.content);
+    }
+    const combinedZip = await archive.generateAsync({ type: "blob", compression: "DEFLATE" });
+    await importZip(combinedZip, true);
+
+    const entry = state.files.find(file => /(^|\/)index\.html$/i.test(file.name) && !file.binary)
+      || state.files.find(file => file.language === "HTML" && !file.binary)
+      || state.files.find(file => PISTON_RUNTIMES[file.language] && !file.binary)
+      || state.files.find(file => file.language === "JavaScript" && !file.binary)
+      || state.files.find(file => !file.binary);
+
+    projectQueue.clear();
+    queuedZipCount = 0;
+    renderProjectQueue();
+    closeProjectModal();
+
+    if (!entry) {
+      writeTerminal("Dosyalar ZIP olarak birleştirildi, ancak çalıştırılabilir metin dosyası bulunamadı.");
+      return;
+    }
+
+    openFile(entry.name);
+    await runCode();
+    writeTerminal(`${state.files.length} dosyalı birleştirilmiş proje yüklendi.`);
+  } catch (error) {
+    writeTerminal(`Proje ZIP'i hazırlanamadı: ${error.message}`);
+    el.projectQueueSummary.textContent = `Proje hazırlanamadı: ${error.message}`;
+  } finally {
+    el.projectRunButton.textContent = "ZIP oluştur ve çalıştır";
+    el.projectRunButton.disabled = projectQueue.size === 0 || projectQueueBusy;
+  }
+}
+
+document.querySelector("#openProjectButton").addEventListener("click", openProjectModal);
+document.querySelector("#closeProjectButton").addEventListener("click", closeProjectModal);
+document.querySelector("#cancelProjectButton").addEventListener("click", closeProjectModal);
+el.projectModal.addEventListener("click", event => {
+  if (event.target === el.projectModal) closeProjectModal();
+});
+document.querySelector("#addProjectFilesButton").addEventListener("click", () => {
+  document.querySelector("#projectFilesInput").click();
+});
+document.querySelector("#addProjectFolderButton").addEventListener("click", () => {
+  document.querySelector("#projectFolderInput").click();
+});
+document.querySelector("#addProjectZipsButton").addEventListener("click", () => {
+  document.querySelector("#projectZipsInput").click();
+});
+document.querySelector("#clearProjectQueueButton").addEventListener("click", () => {
+  projectQueue.clear();
+  queuedZipCount = 0;
+  renderProjectQueue();
+});
+el.projectQueue.addEventListener("click", event => {
+  const removeButton = event.target.closest("[data-remove]");
+  if (!removeButton) return;
+  projectQueue.delete(removeButton.dataset.remove);
+  renderProjectQueue();
+});
+
+for (const inputId of ["projectFilesInput", "projectFolderInput", "projectZipsInput"]) {
+  document.querySelector(`#${inputId}`).addEventListener("change", async event => {
+    await queueProjectFiles([...event.target.files]);
+    event.target.value = "";
+  });
+}
+
+el.projectDropzone.addEventListener("dragenter", event => {
+  event.preventDefault();
+  event.stopPropagation();
+  el.projectDropzone.classList.add("dragover");
+});
+el.projectDropzone.addEventListener("dragover", event => {
+  event.preventDefault();
+  event.stopPropagation();
+});
+el.projectDropzone.addEventListener("dragleave", event => {
+  event.preventDefault();
+  event.stopPropagation();
+  if (!el.projectDropzone.contains(event.relatedTarget)) {
+    el.projectDropzone.classList.remove("dragover");
+  }
+});
+el.projectDropzone.addEventListener("drop", async event => {
+  event.preventDefault();
+  event.stopPropagation();
+  el.projectDropzone.classList.remove("dragover");
+  await queueProjectFiles([...(event.dataTransfer?.files || [])]);
+});
+el.projectRunButton.addEventListener("click", loadAndRunProject);
 
 document.addEventListener("drop", async event => {
   event.preventDefault();
@@ -581,11 +1030,7 @@ document.addEventListener("drop", async event => {
 
   const imported = [];
   for (const file of droppedFiles) {
-    imported.push({
-      name: file.name,
-      language: extensionLanguage(file.name),
-      content: await file.text()
-    });
+    imported.push(await readBrowserFile(file, file.webkitRelativePath || file.name));
   }
   if (imported.length) {
     addFilesToWorkspace(imported);
@@ -596,11 +1041,9 @@ document.addEventListener("drop", async event => {
 
 document.querySelector("#fileInput").addEventListener("change", async event => {
   const selectedFiles = [...event.target.files];
-  const imported = await Promise.all(selectedFiles.map(async file => ({
-    name: file.name,
-    language: extensionLanguage(file.name),
-    content: await file.text()
-  })));
+  const imported = await Promise.all(selectedFiles.map(file =>
+    readBrowserFile(file, file.webkitRelativePath || file.name)
+  ));
   if (imported.length) {
     addFilesToWorkspace(imported);
     openFile(imported[0].name);
@@ -628,7 +1071,7 @@ document.querySelector("#newFileButton").addEventListener("click", () => {
   openFile(name);
 });
 
-initExtensions({
+extensionManager = initExtensions({
   files: () => state.files,
   language: () => getFile(state.activeFile)?.language,
   refresh: () => { el.previewFrame.srcdoc = buildPreview(); },
@@ -657,9 +1100,10 @@ initExtensions({
     editorAutoIndent = enabled;
     monacoEditor?.updateOptions({ autoIndent: enabled ? "full" : "none" });
   },
+  applyContributions: applyExtensionContributions,
   download: async () => {
     const zip = new JSZip();
-    state.files.forEach(file => zip.file(file.name, file.content));
+    state.files.forEach(file => zip.file(file.name, file.binary ? decodeBase64(file.content) : file.content));
     const link = document.createElement("a");
     link.href = URL.createObjectURL(await zip.generateAsync({ type: "blob" }));
     link.download = "coderun.zip";

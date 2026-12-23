@@ -1,6 +1,27 @@
 import { defineConfig } from "vite";
 
 export default defineConfig({
+  server: {
+    proxy: {
+      "/api/extensions": {
+        target: "https://open-vsx.org",
+        changeOrigin: true,
+        rewrite(path) {
+          const url = new URL(path, "http://vite.local");
+          if (url.pathname === "/api/extensions/search") {
+            url.pathname = "/api/-/search";
+          } else if (url.pathname === "/api/extensions/download") {
+            const namespace = encodeURIComponent(url.searchParams.get("namespace") || "");
+            const name = encodeURIComponent(url.searchParams.get("name") || "");
+            const version = encodeURIComponent(url.searchParams.get("version") || "");
+            const filename = encodeURIComponent(`${url.searchParams.get("namespace")}.${url.searchParams.get("name")}-${url.searchParams.get("version")}.vsix`);
+            url.pathname = `/api/${namespace}/${name}/${version}/file/${filename}`;
+          }
+          return `${url.pathname}${url.search}`;
+        }
+      }
+    }
+  },
   build: {
     rollupOptions: {
       output: {
