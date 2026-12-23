@@ -185,9 +185,13 @@ button { color: inherit; cursor: pointer; }
   text-transform: uppercase;
   letter-spacing: .7px;
 }
+.sidebar-heading > span { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sidebar-heading button {
-  width: 28px;
-  height: 28px;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  display: grid;
+  place-items: center;
   border: 0;
   border-radius: 5px;
   background: transparent;
@@ -195,11 +199,14 @@ button { color: inherit; cursor: pointer; }
   font-size: 20px;
 }
 .sidebar-heading button:hover { background: #191b20; color: white; }
+.sidebar-heading button:first-of-type:hover { color: #ff7b82; }
+.sidebar-heading button svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .file-tree { padding: 7px 6px; }
 .file-row { display: flex; align-items: center; gap: 2px; }
 .archive-group { margin: 2px 0; }
+.archive-heading-row { display: flex; align-items: center; gap: 2px; }
 .archive-heading {
-  width: 100%;
+  flex: 1;
   min-width: 0;
   height: 36px;
   display: flex;
@@ -215,6 +222,19 @@ button { color: inherit; cursor: pointer; }
 }
 .archive-heading:hover, .archive-heading.active { background: #171a20; color: #fff; }
 .archive-heading small { flex: none; color: var(--muted); font-size: 10px; }
+.archive-delete {
+  flex: none;
+  width: 25px;
+  height: 25px;
+  border: 0;
+  border-radius: 5px;
+  padding: 0;
+  background: transparent;
+  color: #858b96;
+  font-size: 19px;
+  line-height: 1;
+}
+.archive-delete:hover { background: #3a2024; color: #ff7b82; }
 .archive-chevron { width: 10px; color: #848a94; }
 .archive-name { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .archive-children { padding-left: 9px; }
@@ -546,22 +566,24 @@ button { color: inherit; cursor: pointer; }
   z-index: 300;
   inset: 0;
   display: none;
-  place-items: center;
-  padding: 20px;
-  background: rgba(0, 0, 0, .72);
+  pointer-events: none;
 }
-.delete-confirm-modal.open { display: grid; }
+.delete-confirm-modal.open { display: block; }
 .delete-confirm-dialog {
-  width: min(360px, 100%);
-  padding: 20px;
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  width: min(280px, calc(100vw - 16px));
+  padding: 12px;
   border: 1px solid #30343c;
-  border-radius: 10px;
+  border-radius: 8px;
   background: #101216;
   box-shadow: 0 24px 80px rgba(0, 0, 0, .55);
+  pointer-events: auto;
 }
-.delete-confirm-dialog h2 { margin: 0 0 8px; font-size: 16px; }
+.delete-confirm-dialog h2 { margin: 0 0 6px; font-size: 14px; }
 .delete-confirm-dialog p { margin: 0; color: #aeb3bd; font-size: 13px; overflow-wrap: anywhere; }
-.delete-confirm-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+.delete-confirm-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
 .delete-confirm-actions button {
   margin-top: 0;
   min-height: 34px;

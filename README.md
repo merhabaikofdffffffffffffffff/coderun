@@ -33,7 +33,10 @@ an archive file selects **ZIP Projesi** automatically; the language menu can
 also select it manually. HTML entry pages are previewed, supported source files
 are sent with their companion files to Piston, and Node projects with
 `package.json` run in the WebContainer. Unknown text files are offered to the
-TensorFlow.js language detector. Duplicate paths use the last-added file.
+TensorFlow.js language detector. New archives are added without removing older
+ones; use the ZIP's adjacent × button to delete just that archive, or the
+sidebar trash button to remove all workspace files. Duplicate paths use the
+last-added file.
 
 ## Code execution
 

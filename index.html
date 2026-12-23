@@ -62,6 +62,9 @@
         <aside class="sidebar">
           <div class="sidebar-heading">
             <span>Dosyalar</span>
+            <button id="deleteAllFilesButton" title="Tüm dosyaları sil" aria-label="Tüm dosyaları sil">
+              <svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6m4-6v6M6 7l1 14h10l1-14M9 7V4h6v3"/></svg>
+            </button>
             <button id="newFileButton" title="Yeni dosya" aria-label="Yeni dosya">+</button>
           </div>
           <div class="file-tree" id="fileTree"></div>
@@ -137,9 +140,9 @@
       </section>
     </div>
     <div class="delete-confirm-modal" id="deleteConfirmModal" aria-hidden="true">
-      <section class="delete-confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="deleteConfirmTitle">
+      <section class="delete-confirm-dialog" role="dialog" aria-modal="false" aria-labelledby="deleteConfirmTitle">
         <h2 id="deleteConfirmTitle">Emin misin?</h2>
-        <p><span id="deleteConfirmName"></span> dosyası silinecek.</p>
+        <p id="deleteConfirmMessage"></p>
         <div class="delete-confirm-actions">
           <button id="cancelDeleteFile">İptal</button>
           <button id="confirmDeleteFile">Evet</button>

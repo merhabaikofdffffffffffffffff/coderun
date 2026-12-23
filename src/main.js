@@ -178,7 +178,7 @@ const loadedFromShare = loadSharedProject();
 if (!loadedFromShare) {
   try {
     const saved = JSON.parse(localStorage.getItem(SAVE_KEY));
-    if (saved?.files?.length) Object.assign(state, saved);
+    if (Array.isArray(saved?.files)) Object.assign(state, saved);
   } catch {}
 }
 function save() {
@@ -209,7 +209,7 @@ const el = {
   projectRunButton: document.querySelector("#loadAndRunProjectButton"),
   clearProjectQueueButton: document.querySelector("#clearProjectQueueButton"),
   deleteConfirmModal: document.querySelector("#deleteConfirmModal"),
-  deleteConfirmName: document.querySelector("#deleteConfirmName"),
+  deleteConfirmMessage: document.querySelector("#deleteConfirmMessage"),
   cancelDeleteFileButton: document.querySelector("#cancelDeleteFile"),
   confirmDeleteFileButton: document.querySelector("#confirmDeleteFile"),
   environmentModal: document.querySelector("#environmentModal"),
@@ -365,6 +365,24 @@ async function removeFileFromWebContainer(name) {
       await webcontainerInstance.fs.rm(`/${path}`, { force: true });
     } catch (error) {
       writeTerminal(`WebContainer dosya silme hatası: ${error.message}`);
+    }
+  });
+  await webcontainerSyncChain;
+}
+
+async function removeArchiveFromWebContainer(root) {
+  if (!webcontainerInstance || !webcontainerWorkspaceMounted) return;
+  const path = normalizeProjectPath(root);
+  if (!path) {
+    writeTerminal(`WebContainer ZIP yolu geçersiz: ${root}`);
+    return;
+  }
+  await flushWebContainerFileSync();
+  webcontainerSyncChain = webcontainerSyncChain.then(async () => {
+    try {
+      await webcontainerInstance.fs.rm(`/${path}`, { recursive: true, force: true });
+    } catch (error) {
+      writeTerminal(`WebContainer ZIP silme hatası: ${error.message}`);
     }
   });
   await webcontainerSyncChain;
@@ -760,12 +778,15 @@ function renderFiles() {
     const collapsed = collapsedArchives.has(root);
     return `
       <div class="archive-group">
-        <button class="archive-heading ${root === activeArchiveRoot ? "active" : ""}" data-archive="${escapeHtml(root)}" aria-expanded="${!collapsed}">
-          <span class="archive-chevron">${collapsed ? "▸" : "▾"}</span>
-          <span class="file-icon archive-icon">ZIP</span>
-          <span class="archive-name" title="${escapeHtml(archive.label)}">${escapeHtml(archive.label)}</span>
-          <small>${archive.files.length}</small>
-        </button>
+        <div class="archive-heading-row">
+          <button class="archive-heading ${root === activeArchiveRoot ? "active" : ""}" data-archive="${escapeHtml(root)}" aria-expanded="${!collapsed}">
+            <span class="archive-chevron">${collapsed ? "▸" : "▾"}</span>
+            <span class="file-icon archive-icon">ZIP</span>
+            <span class="archive-name" title="${escapeHtml(archive.label)}">${escapeHtml(archive.label)}</span>
+            <small>${archive.files.length}</small>
+          </button>
+          <button class="archive-delete" data-delete-archive="${escapeHtml(root)}" aria-label="${escapeHtml(archive.label)} ZIP dosyasını sil" title="ZIP'i sil">×</button>
+        </div>
         ${collapsed ? "" : `<div class="archive-children">${archive.files.map(file => renderFileRow(file, true)).join("")}</div>`}
       </div>
     `;
@@ -776,6 +797,9 @@ function renderFiles() {
   });
   el.fileTree.querySelectorAll(".file-delete").forEach(button => {
     button.addEventListener("click", () => requestDeleteFile(button.dataset.deleteFile, button));
+  });
+  el.fileTree.querySelectorAll(".archive-delete").forEach(button => {
+    button.addEventListener("click", () => requestDeleteArchive(button.dataset.deleteArchive, button));
   });
   el.fileTree.querySelectorAll(".archive-heading").forEach(button => {
     button.addEventListener("click", () => {
@@ -788,24 +812,49 @@ function renderFiles() {
   });
 }
 
-let pendingDeleteFile = "";
+let pendingDeleteAction;
 let deleteTrigger;
 
 function requestDeleteFile(name, trigger) {
   if (!getFile(name)) return;
-  pendingDeleteFile = name;
+  openDeleteConfirmation(`${displayFileName(getFile(name))} dosyası silinecek.`, trigger, () => deleteFile(name));
+}
+
+function requestDeleteArchive(root, trigger) {
+  const files = state.files.filter(file => file.projectArchive === root);
+  if (!files.length) return;
+  const label = files[0].archiveLabel || `${root}.zip`;
+  openDeleteConfirmation(`${label} ve içindeki ${files.length} dosya silinecek.`, trigger, () => deleteArchive(root));
+}
+
+function requestDeleteAllFiles(trigger) {
+  if (!state.files.length) return;
+  openDeleteConfirmation(`${state.files.length} dosya ve ZIP projesi silinecek.`, trigger, deleteAllFiles);
+}
+
+function openDeleteConfirmation(message, trigger, action) {
+  pendingDeleteAction = action;
   deleteTrigger = trigger;
-  el.deleteConfirmName.textContent = name;
+  el.deleteConfirmMessage.textContent = message;
   el.deleteConfirmModal.classList.add("open");
   el.deleteConfirmModal.setAttribute("aria-hidden", "false");
+  const rect = trigger.getBoundingClientRect();
+  const dialog = el.deleteConfirmModal.querySelector(".delete-confirm-dialog");
+  const width = dialog.offsetWidth;
+  const rightSide = rect.right + width + 10 <= window.innerWidth;
+  const left = rightSide ? rect.right + 8 : Math.max(8, rect.left - width - 8);
+  dialog.style.left = `${left}px`;
+  dialog.style.top = "8px";
+  const top = Math.min(Math.max(8, rect.top - 4), Math.max(8, window.innerHeight - dialog.offsetHeight - 8));
+  dialog.style.top = `${top}px`;
   el.cancelDeleteFileButton.focus();
 }
 
 function closeDeleteConfirmation() {
   el.deleteConfirmModal.classList.remove("open");
   el.deleteConfirmModal.setAttribute("aria-hidden", "true");
-  pendingDeleteFile = "";
-  deleteTrigger?.focus();
+  pendingDeleteAction = undefined;
+  if (deleteTrigger?.isConnected) deleteTrigger.focus();
   deleteTrigger = undefined;
 }
 
@@ -831,14 +880,64 @@ function deleteFile(name) {
   save();
 }
 
+function deleteArchive(root) {
+  const removedNames = new Set(
+    state.files.filter(file => file.projectArchive === root).map(file => file.name)
+  );
+  if (!removedNames.size) return;
+  removeArchiveFromWebContainer(root);
+  state.files = state.files.filter(file => !removedNames.has(file.name));
+  state.openTabs = state.openTabs.filter(name => !removedNames.has(name));
+  collapsedArchives.delete(root);
+  if (activeArchiveRoot === root) activeArchiveRoot = "";
+  if (removedNames.has(state.activeFile)) {
+    const nextFile = state.files.find(file => state.openTabs.includes(file.name)) || state.files[0];
+    state.activeFile = "";
+    if (nextFile) {
+      openFile(nextFile.name);
+      return;
+    }
+    el.editor.value = "";
+    el.languageLabel.textContent = "Text";
+    selectedRunMode = "";
+    renderEditor();
+  }
+  renderFiles();
+  renderTabs();
+  save();
+}
+
+function deleteAllFiles() {
+  const archiveRoots = new Set(state.files.map(file => file.projectArchive).filter(Boolean));
+  for (const root of archiveRoots) removeArchiveFromWebContainer(root);
+  for (const file of state.files) {
+    if (!file.projectArchive) removeFileFromWebContainer(file.name);
+  }
+  state.files = [];
+  state.openTabs = [];
+  state.activeFile = "";
+  activeArchiveRoot = "";
+  selectedRunMode = "";
+  collapsedArchives.clear();
+  el.editor.value = "";
+  el.languageLabel.textContent = "Text";
+  renderEditor();
+  renderFiles();
+  renderTabs();
+  save();
+}
+
 el.cancelDeleteFileButton.addEventListener("click", closeDeleteConfirmation);
 el.deleteConfirmModal.addEventListener("click", event => {
   if (event.target === el.deleteConfirmModal) closeDeleteConfirmation();
 });
 el.confirmDeleteFileButton.addEventListener("click", () => {
-  const name = pendingDeleteFile;
+  const action = pendingDeleteAction;
   closeDeleteConfirmation();
-  if (name) deleteFile(name);
+  action?.();
+});
+document.querySelector("#deleteAllFilesButton").addEventListener("click", event => {
+  requestDeleteAllFiles(event.currentTarget);
 });
 
 function renderTabs() {
@@ -1588,22 +1687,11 @@ function namespaceArchiveEntries(entries, filename, existingFiles = state.files)
   }));
 }
 
-async function importZip(file, replace = false, filename = file.name) {
+async function importZip(file, filename = file.name) {
   const imported = await readZipEntries(file);
-  if (!imported.length) return;
-  const archivedFiles = namespaceArchiveEntries(imported, filename, replace ? [] : state.files);
-  if (replace) {
-    const previousNames = state.files.map(existing => existing.name);
-    state.files = archivedFiles;
-    state.openTabs = [];
-    for (const name of previousNames) {
-      if (!state.files.some(entry => entry.name === name)) await removeFileFromWebContainer(name);
-    }
-    archivedFiles.forEach(scheduleWebContainerFileSync);
-    await flushWebContainerFileSync();
-  } else {
-    addFilesToWorkspace(archivedFiles);
-  }
+  if (!imported.length) return [];
+  const archivedFiles = namespaceArchiveEntries(imported, filename, state.files);
+  addFilesToWorkspace(archivedFiles);
   const entry = archivedFiles.find(item =>
     item.archivePath.split("/").at(-1).toLowerCase() === "package.json"
   ) || archivedFiles.find(item =>
@@ -1612,6 +1700,7 @@ async function importZip(file, replace = false, filename = file.name) {
     /^main\./i.test(item.archivePath.split("/").at(-1)) && !item.binary
   ) || archivedFiles.find(item => !item.binary) || archivedFiles[0];
   openFile(entry.name);
+  return archivedFiles;
 }
 
 const projectQueue = new Map();
@@ -1701,13 +1790,14 @@ async function loadAndRunProject() {
       archive.file(file.name, file.binary ? decodeBase64(file.content) : file.content);
     }
     const combinedZip = await archive.generateAsync({ type: "blob", compression: "DEFLATE" });
-    await importZip(combinedZip, true, "project.zip");
+    const importedFiles = await importZip(combinedZip, "project.zip");
 
-    const entry = state.files.find(file => /(^|\/)index\.html$/i.test(file.name) && !file.binary)
-      || state.files.find(file => file.language === "HTML" && !file.binary)
-      || state.files.find(file => PISTON_RUNTIMES[file.language] && !file.binary)
-      || state.files.find(file => file.language === "JavaScript" && !file.binary)
-      || state.files.find(file => !file.binary);
+    const entry = importedFiles.find(file => file.archivePath.split("/").at(-1).toLowerCase() === "package.json")
+      || importedFiles.find(file => /(^|\/)index\.html$/i.test(file.archivePath) && !file.binary)
+      || importedFiles.find(file => file.language === "HTML" && !file.binary)
+      || importedFiles.find(file => PISTON_RUNTIMES[file.language] && !file.binary)
+      || importedFiles.find(file => file.language === "JavaScript" && !file.binary)
+      || importedFiles.find(file => !file.binary);
 
     projectQueue.clear();
     queuedZipCount = 0;
@@ -1723,7 +1813,7 @@ async function loadAndRunProject() {
     selectedRunMode = "zip";
     el.languageLabel.textContent = "ZIP Projesi";
     await runCode();
-    writeTerminal(`${state.files.length} dosyalı birleştirilmiş proje yüklendi.`);
+    writeTerminal(`${importedFiles.length} dosyalı birleştirilmiş proje yüklendi.`);
   } catch (error) {
     writeTerminal(`Proje ZIP'i hazırlanamadı: ${error.message}`);
     el.projectQueueSummary.textContent = `Proje hazırlanamadı: ${error.message}`;
@@ -1838,7 +1928,7 @@ document.querySelector("#zipInput").addEventListener("change", async event => {
   const zipFile = event.target.files[0];
   if (!zipFile) return;
   try {
-    await importZip(zipFile, true);
+    await importZip(zipFile);
   } catch {
     writeTerminal("ZIP açılamadı: dosya bozuk veya desteklenmiyor.");
   }
@@ -1892,5 +1982,13 @@ extensionManager = initExtensions({
   applyContributions: applyExtensionContributions
 });
 
-openFile(getFile(state.activeFile) ? state.activeFile : state.files[0].name);
+const initialFile = getFile(state.activeFile) || state.files[0];
+if (initialFile) {
+  openFile(initialFile.name);
+} else {
+  el.languageLabel.textContent = "Text";
+  renderFiles();
+  renderTabs();
+  renderEditor();
+}
 el.previewFrame.srcdoc = buildPreview();
