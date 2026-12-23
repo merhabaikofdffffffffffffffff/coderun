@@ -187,6 +187,17 @@ function getFile(name) {
   return state.files.find(file => file.name === name);
 }
 
+function addFilesToWorkspace(files) {
+  for (const file of files) {
+    const existingIndex = state.files.findIndex(existing => existing.name === file.name);
+    if (existingIndex === -1) {
+      state.files.push(file);
+    } else {
+      state.files[existingIndex] = file;
+    }
+  }
+}
+
 function renderFiles() {
   el.fileTree.innerHTML = state.files.map(file => `
     <button class="file-item ${file.name === state.activeFile ? "active" : ""}" data-file="${escapeHtml(file.name)}">
@@ -462,7 +473,7 @@ async function importDroppedZip(file) {
     imported.push({ name: path, language: extensionLanguage(path), content: await entry.async("text") });
   }
   if (imported.length) {
-    state.files = imported;
+    addFilesToWorkspace(imported);
     openFile(imported[0].name);
   }
 }
@@ -490,17 +501,24 @@ document.addEventListener("drop", async event => {
     });
   }
   if (imported.length) {
-    state.files = imported;
+    addFilesToWorkspace(imported);
     openFile(imported[0].name);
+    el.terminalOutput.innerHTML = `<span class="prompt">coderun$</span> ${imported.length} dosya eklendi\n<span class="prompt">✓</span> Dosyalar çalışma alanına yüklendi`;
   }
 });
 
 document.querySelector("#fileInput").addEventListener("change", async event => {
-  for (const file of event.target.files) {
-    const content = await file.text();
-    state.files.push({ name: file.name, language: extensionLanguage(file.name), content });
+  const selectedFiles = [...event.target.files];
+  const imported = await Promise.all(selectedFiles.map(async file => ({
+    name: file.name,
+    language: extensionLanguage(file.name),
+    content: await file.text()
+  })));
+  if (imported.length) {
+    addFilesToWorkspace(imported);
+    openFile(imported[0].name);
+    el.terminalOutput.innerHTML = `<span class="prompt">coderun$</span> ${imported.length} dosya eklendi\n<span class="prompt">✓</span> Dosyalar çalışma alanına yüklendi`;
   }
-  if (event.target.files.length) openFile(event.target.files[0].name);
   event.target.value = "";
 });
 

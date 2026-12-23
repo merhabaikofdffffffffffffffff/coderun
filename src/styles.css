@@ -70,6 +70,15 @@ button { color: inherit; cursor: pointer; }
   border-radius: 7px;
   background: #111318;
 }
+.file-select-button {
+  width: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 11px;
+  font-size: 12px;
+  font-weight: 650;
+}
 .icon-button svg, .preview-actions svg, .run-button svg, .language-button svg {
   width: 17px;
   height: 17px;
@@ -379,5 +388,6 @@ button { color: inherit; cursor: pointer; }
   .editor-pane { border-right: 0; }
   .language-button { min-width: 42px; }
   #languageLabel { display: none; }
+  .file-select-label { display: none; }
   .run-button { padding: 0 10px; }
 }
