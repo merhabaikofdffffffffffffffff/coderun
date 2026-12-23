@@ -248,6 +248,7 @@ const webcontainerPendingImportEvents = new Map();
 const collapsedArchives = new Set();
 let activeArchiveRoot = "";
 let selectedRunMode = "";
+let previewStartupTimer;
 
 function writeTerminal(text, newline = true) {
   const safeText = String(text)
@@ -303,6 +304,7 @@ async function getWebContainer() {
       });
       webcontainerInstance.on("error", error => writeTerminal(`WebContainer hatası: ${error.message}`));
       webcontainerInstance.on("server-ready", (port, url) => {
+        window.clearTimeout(previewStartupTimer);
         el.previewFrame.src = url;
         writeTerminal(`Node önizleme sunucusu hazır · port ${port}`);
       });
@@ -877,11 +879,11 @@ function openFile(name) {
   if (!file) return;
   state.activeFile = name;
   activeArchiveRoot = file.projectArchive || "";
-  selectedRunMode = "";
+  selectedRunMode = file.projectArchive ? "zip" : "";
   if (!state.openTabs.includes(name)) state.openTabs.push(name);
   el.editor.value = file.content;
   el.editor.setSelectionRange(0, 0);
-  el.languageLabel.textContent = file.language;
+  el.languageLabel.textContent = selectedRunMode ? "ZIP Projesi" : file.language;
   renderEditor();
   renderFiles();
   renderTabs();
@@ -1214,6 +1216,21 @@ function buildPreview() {
   return `${previewEscapeBridge}<pre style="padding:24px;font-family:monospace;white-space:pre-wrap">${escapeHtml(active?.content || "Önizleme bulunamadı.")}</pre>`;
 }
 
+function showPreviewStatus(message, detail = "BY: CodeRun") {
+  window.clearTimeout(previewStartupTimer);
+  el.previewFrame.removeAttribute("src");
+  el.previewFrame.srcdoc = `<!doctype html><html lang="tr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>
+    *{box-sizing:border-box}html,body{width:100%;height:100%;margin:0}body{display:grid;place-items:center;background:#090a0c;color:#eef0f3;font:14px Inter,system-ui,sans-serif}.status{text-align:center;padding:24px}.spinner{width:32px;height:32px;margin:0 auto 22px;border:3px solid #30343b;border-top-color:#a7ef45;border-radius:50%;animation:spin .8s linear infinite}h1{margin:0 0 12px;font-size:clamp(16px,3vw,22px);font-weight:650}p{margin:0;color:#a7ef45;font-size:12px;letter-spacing:.5px}@keyframes spin{to{transform:rotate(360deg)}}
+  </style><main class="status"><div class="spinner" aria-hidden="true"></div><h1>${escapeHtml(message)}</h1><p>${escapeHtml(detail)}</p></main></html>`;
+}
+
+function showPreviewLoading() {
+  showPreviewStatus("Kodlar çalıştırılıyor, lütfen bekleyiniz...");
+  previewStartupTimer = window.setTimeout(() => {
+    showPreviewStatus("Uygulama henüz başlamadı", "Terminal çıktısını kontrol edin · BY: CodeRun");
+  }, 90_000);
+}
+
 window.addEventListener("message", event => {
   if (event.source !== el.previewFrame.contentWindow || !event.data?.coderun) return;
   writeTerminal(`${event.data.coderun}: ${String(event.data.text)}`);
@@ -1318,9 +1335,9 @@ async function runWithPiston(file, language, projectFiles = [file]) {
   }
 }
 
-async function runCode() {
+async function runCode(fileOnly = false) {
   showTerminal();
-  if (selectedRunMode === "zip") {
+  if (!fileOnly && selectedRunMode === "zip") {
     await runZipProject();
     return;
   }
@@ -1333,6 +1350,7 @@ async function runCode() {
   if (PISTON_RUNTIMES[language]) {
     await runWithPiston(file, language);
   } else {
+    window.clearTimeout(previewStartupTimer);
     clearTerminal();
     writeRiskWarnings(file.content);
     el.previewFrame.srcdoc = buildPreview();
@@ -1346,7 +1364,7 @@ function shellQuote(value) {
 
 async function runZipProject() {
   const activeFile = getFile(state.activeFile);
-  const archiveRoot = activeFile?.projectArchive || activeArchiveRoot;
+  const archiveRoot = activeArchiveRoot || activeFile?.projectArchive;
   const projectFiles = state.files.filter(file => file.projectArchive === archiveRoot);
   if (!archiveRoot || !projectFiles.length) {
     writeTerminal("ZIP projesi çalıştırmak için sol taraftan bir ZIP projesi aç.");
@@ -1368,11 +1386,14 @@ async function runZipProject() {
     }
     const packageRoot = packageFile.name.slice(0, packageFile.name.lastIndexOf("/"));
     const scripts = packageData.scripts && typeof packageData.scripts === "object" ? packageData.scripts : {};
+    const usesVite = [packageData.dependencies, packageData.devDependencies]
+      .some(dependencies => dependencies && typeof dependencies.vite === "string");
     const fallbackFile = typeof packageData.main === "string" && packageData.main
       ? packageData.main
       : projectFiles.some(file => file.name === `${packageRoot}/index.js`) ? "index.js" : "";
-    const command = scripts.start ? "npm run start"
-      : scripts.dev ? "npm run dev"
+    const command = usesVite && scripts.dev ? "npm run dev -- --host 0.0.0.0"
+      : scripts.start ? "npm run start"
+        : scripts.dev ? "npm run dev"
         : fallbackFile ? `node ${shellQuote(fallbackFile)}`
           : "";
     if (!command) {
@@ -1380,8 +1401,11 @@ async function runZipProject() {
       return;
     }
     showTerminal();
+    showPreviewLoading();
     await startWebContainerShell();
     if (!webcontainerInputWriter) {
+      window.clearTimeout(previewStartupTimer);
+      showPreviewStatus("Node.js terminali başlatılamadı", "Terminal çıktısını kontrol edin · BY: CodeRun");
       writeTerminal("Node.js terminali başlatılamadığı için ZIP projesi çalıştırılamadı.");
       return;
     }
@@ -1405,14 +1429,17 @@ async function runZipProject() {
   }
   openFile(entry.name);
   if (PISTON_RUNTIMES[entry.language]) {
+    showPreviewStatus("Kodlar çalıştırılıyor, lütfen bekleyiniz...", "Sonuç terminalde gösterilecek · BY: CodeRun");
     await runWithPiston(entry, entry.language, projectFiles);
+    showPreviewStatus("Çalıştırma isteği tamamlandı", "Program çıktısını terminalde görebilirsiniz · BY: CodeRun");
   } else {
-    await runCode();
+    await runCode(true);
   }
 }
 
 document.querySelector("#runButton").addEventListener("click", runCode);
 document.querySelector("#refreshPreview").addEventListener("click", () => {
+  window.clearTimeout(previewStartupTimer);
   el.previewFrame.srcdoc = buildPreview();
 });
 let previewEscapeFromFrame = false;
@@ -1577,7 +1604,14 @@ async function importZip(file, replace = false, filename = file.name) {
   } else {
     addFilesToWorkspace(archivedFiles);
   }
-  openFile(archivedFiles[0].name);
+  const entry = archivedFiles.find(item =>
+    item.archivePath.split("/").at(-1).toLowerCase() === "package.json"
+  ) || archivedFiles.find(item =>
+    item.archivePath.split("/").at(-1).toLowerCase() === "index.html" && !item.binary
+  ) || archivedFiles.find(item =>
+    /^main\./i.test(item.archivePath.split("/").at(-1)) && !item.binary
+  ) || archivedFiles.find(item => !item.binary) || archivedFiles[0];
+  openFile(entry.name);
 }
 
 const projectQueue = new Map();

@@ -26,14 +26,14 @@ For local development, run `npm ci` and then `npm run dev`.
 
 Use **Çoklu proje** to add files, folders, and multiple ZIP archives to one
 project. Choose **ZIP oluştur ve çalıştır** to combine the queued contents into
-a single ZIP, load it in the file explorer, and run its HTML entry page or a
-supported source file. Imported ZIPs appear as expandable archive groups in the
-file explorer; their files keep their relative paths, show type badges, and can
-be opened individually. Select **ZIP Projesi** in the language menu to run an
-archive: HTML entry pages are previewed, supported source files are sent with
-their companion files to Piston, and Node projects with `package.json` run in
-the WebContainer. Unknown text files are offered to the TensorFlow.js language
-detector. Duplicate paths use the last-added file.
+a single ZIP, load it in the file explorer, and run its HTML entry page or a supported source file. Imported
+ZIPs appear as expandable archive groups in the file explorer; their files keep
+their relative paths, show type badges, and can be opened individually. Opening
+an archive file selects **ZIP Projesi** automatically; the language menu can
+also select it manually. HTML entry pages are previewed, supported source files
+are sent with their companion files to Piston, and Node projects with
+`package.json` run in the WebContainer. Unknown text files are offered to the
+TensorFlow.js language detector. Duplicate paths use the last-added file.
 
 ## Code execution
 
