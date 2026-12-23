@@ -1,5 +1,6 @@
 import JSZip from "jszip";
 import "./styles.css";
+import { initExtensions } from "./extensions.js";
 
 const languages = [
   "Python","Java","C","C++","C#","JavaScript","TypeScript","Go","Rust","Swift","Kotlin","PHP","Ruby","Assembly","Makine kodu (Binary)",
@@ -87,6 +88,19 @@ const state = {
   activeFile: "index.html",
   openTabs: ["index.html"]
 };
+
+const SAVE_KEY = "coderun.workspace";
+try {
+  const saved = JSON.parse(localStorage.getItem(SAVE_KEY));
+  if (saved?.files?.length) Object.assign(state, saved);
+} catch {}
+function save() {
+  try {
+    const { files, activeFile, openTabs } = state;
+    localStorage.setItem(SAVE_KEY, JSON.stringify({ files, activeFile, openTabs }));
+  } catch {}
+}
+window.addEventListener("beforeunload", save);
 
 const suggestions = {
   JavaScript: [
@@ -240,6 +254,9 @@ function openFile(name) {
   updateLineNumbers();
   renderFiles();
   renderTabs();
+  closeAutocomplete();
+  el.editor.readOnly = false;
+  save();
 }
 
 function closeTab(name) {
@@ -247,12 +264,15 @@ function closeTab(name) {
   if (state.openTabs.length === 0) {
     state.activeFile = "";
     el.editor.value = "";
+    el.editor.readOnly = true;
+    closeAutocomplete();
   } else if (state.activeFile === name) {
     openFile(state.openTabs[state.openTabs.length - 1]);
   }
   renderTabs();
   renderFiles();
   updateLineNumbers();
+  save();
 }
 
 function updateLineNumbers() {
@@ -338,6 +358,7 @@ function applySuggestion(label) {
 el.editor.addEventListener("input", event => {
   const file = getFile(state.activeFile);
   if (file) file.content = el.editor.value;
+  save();
   updateLineNumbers();
   const inputType = event.inputType;
   if (inputType === "insertFromPaste" || inputType === "insertFromDrop") {
@@ -346,6 +367,7 @@ el.editor.addEventListener("input", event => {
     showAutocomplete();
   }
 });
+el.editor.addEventListener("blur", closeAutocomplete);
 el.editor.addEventListener("scroll", () => {
   renderVisibleLineNumbers();
 });
@@ -355,6 +377,15 @@ el.editor.addEventListener("keydown", event => {
     closeAutocomplete();
     return;
   }
+  if ((event.key === "ArrowDown" || event.key === "ArrowUp") && el.autocompleteMenu.classList.contains("open")) {
+    event.preventDefault();
+    const items = [...el.autocompleteMenu.querySelectorAll(".autocomplete-item")];
+    const i = items.findIndex(item => item.classList.contains("active"));
+    items[i].classList.remove("active");
+    items[(i + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length].classList.add("active");
+    return;
+  }
+  if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) closeAutocomplete();
   if ((event.key === "Tab" || event.key === "Enter") && el.autocompleteMenu.classList.contains("open")) {
     event.preventDefault();
     const active = el.autocompleteMenu.querySelector(".autocomplete-item.active");
@@ -390,29 +421,40 @@ el.languageMenu.addEventListener("click", event => {
 });
 document.addEventListener("click", () => el.languageMenu.classList.remove("open"));
 
+const consoleBridge = `<script>(()=>{const send=(t,a)=>parent.postMessage({coderun:t,text:a.map(v=>{try{return typeof v==="object"?JSON.stringify(v):String(v)}catch{return String(v)}}).join(" ")},"*");["log","info","warn","error"].forEach(k=>{const o=console[k];console[k]=(...a)=>{send(k,a);o.apply(console,a)}});addEventListener("error",e=>send("error",[e.message]));addEventListener("unhandledrejection",e=>send("error",[e.reason]))})()<\/script>`;
+
 function buildPreview() {
-  const htmlFile = getFile("index.html");
-  const cssFile = getFile("style.css");
-  const jsFile = getFile("script.js");
-  if (htmlFile) {
-    let html = htmlFile.content;
-    if (cssFile && !html.includes('<link rel="stylesheet"')) {
-      html = html.replace("</head>", `<style>${cssFile.content}</style></head>`);
-    } else if (cssFile) {
-      html = html.replace(/<link[^>]+href=["']style\.css["'][^>]*>/i, `<style>${cssFile.content}</style>`);
-    }
-    if (jsFile) {
-      html = html.replace(/<script[^>]+src=["']script\.js["'][^>]*>\s*<\/script>/i, `<script>${jsFile.content}<\/script>`);
-    }
-    return html;
-  }
   const active = getFile(state.activeFile);
+  const htmlFile = active?.language === "HTML" ? active
+    : state.files.find(f => /(^|\/)index\.html$/i.test(f.name));
+  const safeJs = code => code.replace(/<\/script/gi, "<\\/script");
+  if (active?.language === "JavaScript" && !htmlFile) return `${consoleBridge}<script>${safeJs(active.content)}<\/script>`;
+  if (htmlFile) {
+    const dir = htmlFile.name.slice(0, htmlFile.name.lastIndexOf("/") + 1);
+    const find = ref => getFile(dir + ref.replace(/^\.\//, ""));
+    // Fonksiyonla değiştirme: içerikteki $& gibi diziler bozulmasın
+    const html = htmlFile.content
+      .replace(/<link\b[^>]*?href=["']([^"']+\.css)["'][^>]*>/gi, (tag, ref) => find(ref) ? `<style>${find(ref).content}</style>` : tag)
+      .replace(/<script\b[^>]*?src=["']([^"']+\.js)["'][^>]*>\s*<\/script>/gi, (tag, ref) => find(ref) ? `<script${/type=["']module/i.test(tag) ? ' type="module"' : ""}>${safeJs(find(ref).content)}<\/script>` : tag);
+    return /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, m => m + consoleBridge) : consoleBridge + html;
+  }
   if (active?.language === "CSS") return `<style>${active.content}</style><main style="padding:32px;font-family:sans-serif"><h2>CSS Önizleme</h2></main>`;
   if (active?.language === "Markdown") return `<pre style="padding:24px;font-family:monospace;white-space:pre-wrap">${escapeHtml(active.content)}</pre>`;
   return `<pre style="padding:24px;font-family:monospace;white-space:pre-wrap">${escapeHtml(active?.content || "Önizleme bulunamadı.")}</pre>`;
 }
 
+window.addEventListener("message", event => {
+  if (event.source !== el.previewFrame.contentWindow || !event.data?.coderun) return;
+  el.terminalOutput.insertAdjacentHTML("beforeend", `\n${escapeHtml(event.data.coderun)}: ${escapeHtml(String(event.data.text))}`);
+});
+
+function showTerminal() {
+  el.terminal.style.display = "";
+  document.querySelector(".editor-pane").style.gridTemplateRows = "";
+}
+
 function runCode() {
+  showTerminal();
   const file = getFile(state.activeFile);
   const language = file?.language || el.languageLabel.textContent;
   el.previewFrame.srcdoc = buildPreview();
@@ -464,18 +506,22 @@ document.addEventListener("dragleave", event => {
   }
 });
 
-async function importDroppedZip(file) {
+async function importZip(file, replace = false) {
   const zip = await JSZip.loadAsync(file);
   const imported = [];
   for (const [path, entry] of Object.entries(zip.files)) {
-    if (entry.dir || path.includes("__MACOSX")) continue;
-    if (/\.(png|jpg|jpeg|gif|webp|ico|pdf|woff2?|ttf|eot)$/i.test(path)) continue;
+    if (entry.dir || /__MACOSX|(^|\/)(node_modules|\.git)\//.test(path)) continue;
+    if (/\.(png|jpe?g|gif|webp|ico|pdf|woff2?|ttf|eot|zip|exe|mp[34])$/i.test(path)) continue;
     imported.push({ name: path, language: extensionLanguage(path), content: await entry.async("text") });
   }
-  if (imported.length) {
+  if (!imported.length) return;
+  if (replace) {
+    state.files = imported;
+    state.openTabs = [];
+  } else {
     addFilesToWorkspace(imported);
-    openFile(imported[0].name);
   }
+  openFile(imported[0].name);
 }
 
 document.addEventListener("drop", async event => {
@@ -487,7 +533,12 @@ document.addEventListener("drop", async event => {
   if (!droppedFiles.length) return;
 
   if (droppedFiles.length === 1 && droppedFiles[0].name.toLowerCase().endsWith(".zip")) {
-    await importDroppedZip(droppedFiles[0]);
+    try {
+      await importZip(droppedFiles[0]);
+    } catch {
+      el.terminalOutput.textContent = "ZIP açılamadı";
+      return;
+    }
     el.terminalOutput.innerHTML = `<span class="prompt">coderun$</span> ZIP açıldı\n<span class="prompt">✓</span> Dosyalar çalışma alanına yüklendi`;
     return;
   }
@@ -525,16 +576,10 @@ document.querySelector("#fileInput").addEventListener("change", async event => {
 document.querySelector("#zipInput").addEventListener("change", async event => {
   const zipFile = event.target.files[0];
   if (!zipFile) return;
-  const zip = await JSZip.loadAsync(zipFile);
-  const imported = [];
-  for (const [path, entry] of Object.entries(zip.files)) {
-    if (entry.dir || path.includes("__MACOSX")) continue;
-    if (/\.(png|jpg|jpeg|gif|webp|ico|pdf|woff2?|ttf|eot)$/i.test(path)) continue;
-    imported.push({ name: path, language: extensionLanguage(path), content: await entry.async("text") });
-  }
-  if (imported.length) {
-    state.files = imported;
-    openFile(imported[0].name);
+  try {
+    await importZip(zipFile, true);
+  } catch {
+    el.terminalOutput.textContent = "ZIP açılamadı: dosya bozuk veya desteklenmiyor";
   }
   event.target.value = "";
 });
@@ -547,5 +592,21 @@ document.querySelector("#newFileButton").addEventListener("click", () => {
   openFile(name);
 });
 
-openFile("index.html");
+initExtensions({
+  files: () => state.files,
+  language: () => getFile(state.activeFile)?.language,
+  refresh: () => { el.previewFrame.srcdoc = buildPreview(); },
+  log: text => { showTerminal(); el.terminalOutput.textContent = text; },
+  download: async () => {
+    const zip = new JSZip();
+    state.files.forEach(file => zip.file(file.name, file.content));
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(await zip.generateAsync({ type: "blob" }));
+    link.download = "coderun.zip";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  }
+});
+
+openFile(getFile(state.activeFile) ? state.activeFile : state.files[0].name);
 el.previewFrame.srcdoc = buildPreview();
