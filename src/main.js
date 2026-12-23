@@ -8,6 +8,7 @@ import MarkdownIt from "markdown-it";
 import DOMPurify from "dompurify";
 import CodeEditor from "./code-editor.jsx";
 import { formatCode } from "./formatting.js";
+import { resolveProjectPath } from "./project-preview.js";
 import "@vscode/codicons/dist/codicon.css";
 import "@xterm/xterm/css/xterm.css";
 import "./styles.css";
@@ -1158,23 +1159,6 @@ const assetMimeTypes = {
   woff: "font/woff", woff2: "font/woff2"
 };
 
-function resolveProjectFile(directory, reference) {
-  if (/^(?:[a-z]+:|\/\/|#)/i.test(reference)) return undefined;
-  let pathname;
-  try {
-    pathname = decodeURIComponent(reference.split(/[?#]/, 1)[0]);
-  } catch {
-    return undefined;
-  }
-  const parts = pathname.startsWith("/") ? [] : directory.split("/").filter(Boolean);
-  for (const part of pathname.replace(/^\/+/, "").split("/")) {
-    if (!part || part === ".") continue;
-    if (part === "..") parts.pop();
-    else parts.push(part);
-  }
-  return getFile(parts.join("/"));
-}
-
 function assetDataUrl(file) {
   if (!file) return undefined;
   const extension = file.name.split(".").pop()?.toLowerCase();
@@ -1314,17 +1298,24 @@ function previewEnvironmentScript() {
 
 function buildPreview() {
   const active = getFile(state.activeFile);
+  const previewFiles = active?.projectArchive
+    ? state.files.filter(file => file.projectArchive === active.projectArchive)
+    : state.files.filter(file => !file.projectArchive);
   const htmlFile = active?.language === "HTML" ? active
-    : state.files.find(f => /(^|\/)index\.html$/i.test(f.name));
+    : previewFiles.find(file => /(^|\/)index\.html$/i.test(file.name));
   const safeJs = code => code.replace(/<\/script/gi, "<\\/script");
   const environmentScript = previewEnvironmentScript();
   const tensorflowPreviewScript = '<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js" crossorigin="anonymous"><\/script>';
   if (active?.language === "JavaScript" && !htmlFile) return `${environmentScript}${tensorflowPreviewScript}${consoleBridge}${previewEscapeBridge}<script>${safeJs(active.content)}<\/script>`;
   if (htmlFile) {
     const dir = htmlFile.name.includes("/") ? htmlFile.name.slice(0, htmlFile.name.lastIndexOf("/") + 1) : "";
-    const find = ref => resolveProjectFile(dir, ref);
+    const find = ref => {
+      const path = resolveProjectPath(dir, ref, htmlFile.projectArchive || "");
+      return path ? getFile(path) : undefined;
+    };
     const inlineCssAssets = (css, baseDir) => css.replace(/url\((["']?)(.*?)\1\)/gi, (match, quote, reference) => {
-      const url = assetDataUrl(resolveProjectFile(baseDir, reference));
+      const path = resolveProjectPath(baseDir, reference, htmlFile.projectArchive || "");
+      const url = assetDataUrl(path ? getFile(path) : undefined);
       return url ? `url("${url}")` : match;
     });
     // Fonksiyonla değiştirme: içerikteki $& gibi diziler bozulmasın
