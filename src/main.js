@@ -4,13 +4,19 @@ import { createRoot } from "react-dom/client";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import LZString from "lz-string";
+import MarkdownIt from "markdown-it";
+import DOMPurify from "dompurify";
 import CodeEditor from "./code-editor.jsx";
+import { formatCode } from "./formatting.js";
+import "@vscode/codicons/dist/codicon.css";
 import "@xterm/xterm/css/xterm.css";
 import "./styles.css";
 import { initExtensions } from "./extensions.js";
 import { detectLanguage } from "./language-detection.js";
 
 const PISTON_URL = import.meta.env.VITE_PISTON_API_URL || "https://emkc.org/api/v2/piston/execute";
+const VITEST_VERSION = "5.1.2";
+const markdownRenderer = new MarkdownIt({ html: false, linkify: true, breaks: true });
 const PISTON_RUNTIMES = {
   Python: { language: "python", version: "3.10.0", filename: "main.py" },
   C: { language: "c", version: "10.2.0", filename: "main.c" },
@@ -215,7 +221,8 @@ const el = {
   environmentModal: document.querySelector("#environmentModal"),
   environmentRows: document.querySelector("#environmentRows"),
   environmentStatus: document.querySelector("#environmentStatus"),
-  webcontainerButton: document.querySelector("#startWebContainerButton")
+  webcontainerButton: document.querySelector("#startWebContainerButton"),
+  vitestButton: document.querySelector("#runVitestButton")
 };
 
 const editorRoot = createRoot(el.monacoMount);
@@ -721,16 +728,21 @@ function getFile(name) {
   return state.files.find(file => file.name === name);
 }
 
-function fileTypeIcon(file) {
+function fileTypeIconClass(file) {
   const extension = file.name.split(".").pop()?.toLowerCase() || "";
-  const labels = {
-    html: "<>", htm: "<>", css: "#", js: "JS", mjs: "JS", cjs: "JS", ts: "TS", jsx: "JSX", tsx: "TSX",
-    py: "PY", java: "JV", c: "C", h: "H", cpp: "C++", hpp: "H++", cs: "C#", go: "GO", rs: "RS",
-    json: "{}", xml: "XML", yaml: "YML", yml: "YML", md: "MD", sql: "SQL", svg: "SVG",
-    png: "IMG", jpg: "IMG", jpeg: "IMG", gif: "IMG", webp: "IMG", pdf: "PDF",
-    sh: "SH", txt: "TXT", zip: "ZIP"
-  };
-  return file.binary ? "BIN" : labels[extension] || extension.slice(0, 3).toUpperCase() || "TXT";
+  if (file.binary) return "codicon-file-binary";
+  if (["png", "jpg", "jpeg", "gif", "webp", "svg", "mp3", "wav", "mp4", "webm"].includes(extension)) {
+    return "codicon-file-media";
+  }
+  if (extension === "pdf") return "codicon-file-pdf";
+  if (extension === "json") return "codicon-json";
+  if (extension === "md" || extension === "markdown") return "codicon-markdown";
+  if ([
+    "js", "mjs", "cjs", "jsx", "ts", "tsx", "py", "java", "c", "h", "cpp", "hpp",
+    "cs", "go", "rs", "swift", "kt", "php", "rb", "asm", "sh", "html", "htm",
+    "css", "xml", "yaml", "yml", "sql", "graphql"
+  ].includes(extension)) return "codicon-file-code";
+  return "codicon-file";
 }
 
 function displayFileName(file) {
@@ -741,7 +753,7 @@ function renderFileRow(file, inArchive = false) {
   return `
     <div class="file-row ${inArchive ? "archive-file-row" : ""}">
       <button class="file-item ${file.name === state.activeFile ? "active" : ""}" data-file="${escapeHtml(file.name)}" title="${escapeHtml(displayFileName(file))}">
-        <span class="file-icon">${escapeHtml(fileTypeIcon(file))}</span>
+        <span class="file-icon codicon ${fileTypeIconClass(file)}" aria-hidden="true"></span>
         <span>${escapeHtml(displayFileName(file))}</span>
       </button>
       <button class="file-delete" data-delete-file="${escapeHtml(file.name)}" aria-label="${escapeHtml(displayFileName(file))} dosyasını sil" title="Dosyayı sil">×</button>
@@ -781,7 +793,7 @@ function renderFiles() {
         <div class="archive-heading-row">
           <button class="archive-heading ${root === activeArchiveRoot ? "active" : ""}" data-archive="${escapeHtml(root)}" aria-expanded="${!collapsed}">
             <span class="archive-chevron">${collapsed ? "▸" : "▾"}</span>
-            <span class="file-icon archive-icon">ZIP</span>
+            <span class="file-icon codicon codicon-file-zip archive-icon" aria-hidden="true"></span>
             <span class="archive-name" title="${escapeHtml(archive.label)}">${escapeHtml(archive.label)}</span>
             <small>${archive.files.length}</small>
           </button>
@@ -927,6 +939,33 @@ function deleteAllFiles() {
   save();
 }
 
+async function formatCurrentFile(event) {
+  const file = getFile(state.activeFile);
+  if (!file || file.binary) {
+    showTerminal();
+    writeTerminal("Biçimlendirilecek metin dosyası seçili değil.");
+    return;
+  }
+  const button = event?.currentTarget;
+  if (button) button.disabled = true;
+  try {
+    const formatted = await formatCode(file.content, file.language, file.name);
+    file.content = formatted;
+    el.editor.value = formatted;
+    if (monacoEditor && monacoEditor.getValue() !== formatted) monacoEditor.setValue(formatted);
+    el.editor.dispatchEvent(new Event("input"));
+    scheduleWebContainerFileSync(file);
+    save();
+    showTerminal();
+    writeTerminal(`${displayFileName(file)} Prettier ile biçimlendirildi.`);
+  } catch (error) {
+    showTerminal();
+    writeTerminal(`Prettier biçimlendirme hatası: ${error.message}`);
+  } finally {
+    if (button?.isConnected) button.disabled = false;
+  }
+}
+
 el.cancelDeleteFileButton.addEventListener("click", closeDeleteConfirmation);
 el.deleteConfirmModal.addEventListener("click", event => {
   if (event.target === el.deleteConfirmModal) closeDeleteConfirmation();
@@ -948,6 +987,9 @@ function renderTabs() {
     </button>
   `).join("") + `
     <div class="editor-history-actions">
+      <button type="button" data-editor-action="format" title="Kodu biçimlendir" aria-label="Kodu biçimlendir">
+        <span class="codicon codicon-symbol-keyword" aria-hidden="true"></span>
+      </button>
       <button type="button" data-editor-history="undo" title="Geri al" aria-label="Geri al">
         <svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-2"/></svg>
       </button>
@@ -965,6 +1007,7 @@ function renderTabs() {
       }
     });
   });
+  el.tabbar.querySelector("[data-editor-action='format']")?.addEventListener("click", formatCurrentFile);
   el.tabbar.querySelectorAll("[data-editor-history]").forEach(button => {
     button.addEventListener("click", () => {
       monacoEditor?.trigger("toolbar", button.dataset.editorHistory, null);
@@ -1311,7 +1354,14 @@ function buildPreview() {
     return environmentScript + tensorflowPreviewScript + consoleBridge + previewEscapeBridge + html;
   }
   if (active?.language === "CSS") return `${previewEscapeBridge}<style>${active.content}</style><main style="padding:32px;font-family:sans-serif"><h2>CSS Önizleme</h2></main>`;
-  if (active?.language === "Markdown") return `${previewEscapeBridge}<pre style="padding:24px;font-family:monospace;white-space:pre-wrap">${escapeHtml(active.content)}</pre>`;
+  if (active?.language === "Markdown") {
+    const markdown = DOMPurify.sanitize(markdownRenderer.render(active.content), {
+      USE_PROFILES: { html: true }
+    });
+    return `${previewEscapeBridge}<style>
+      :root{color-scheme:dark}body{margin:0;background:#0d0f12;color:#d7dbe2;font:15px/1.7 Inter,system-ui,sans-serif}.markdown-body{max-width:900px;margin:0 auto;padding:32px 28px 56px}h1,h2,h3{color:#f4f5f7;line-height:1.25}a{color:#a7ef45}code,pre{font-family:ui-monospace,SFMono-Regular,Consolas,monospace}code{padding:2px 5px;border-radius:4px;background:#1a1d23}pre{overflow:auto;padding:16px;border:1px solid #25282f;border-radius:8px;background:#090a0c}pre code{padding:0;background:transparent}blockquote{margin:16px 0;padding-left:16px;border-left:3px solid #a7ef45;color:#aeb3bd}table{border-collapse:collapse}th,td{padding:7px 10px;border:1px solid #343943}img{max-width:100%}
+    </style><article class="markdown-body">${markdown}</article>`;
+  }
   return `${previewEscapeBridge}<pre style="padding:24px;font-family:monospace;white-space:pre-wrap">${escapeHtml(active?.content || "Önizleme bulunamadı.")}</pre>`;
 }
 
@@ -1536,7 +1586,74 @@ async function runZipProject() {
   }
 }
 
+async function runVitestTests() {
+  const activeFile = getFile(state.activeFile);
+  const archiveRoot = activeArchiveRoot || activeFile?.projectArchive;
+  const projectFiles = archiveRoot
+    ? state.files.filter(file => file.projectArchive === archiveRoot)
+    : state.files.filter(file => !file.projectArchive);
+  const packageFile = projectFiles.find(file => file.name.split("/").at(-1) === "package.json");
+  if (!packageFile) {
+    showTerminal();
+    writeTerminal("Vitest için ZIP projesinde veya çalışma alanında package.json bulunamadı.");
+    return;
+  }
+  let packageData;
+  try {
+    packageData = JSON.parse(packageFile.content);
+  } catch (error) {
+    showTerminal();
+    writeTerminal(`package.json okunamadı: ${error.message}`);
+    return;
+  }
+  if (!packageData || typeof packageData !== "object" || Array.isArray(packageData)) {
+    showTerminal();
+    writeTerminal("package.json bir JSON nesnesi olmalı.");
+    return;
+  }
+  const packageRoot = packageFile.name.slice(0, packageFile.name.lastIndexOf("/"));
+  const filePrefix = packageRoot ? `${packageRoot}/` : "";
+  const hasTests = projectFiles.some(file =>
+    file.name.startsWith(filePrefix) &&
+    /(?:^|\/)[^/]+\.(?:test|spec)\.(?:[cm]?js|[cm]?ts|jsx|tsx)$/i.test(file.name) &&
+    !file.binary
+  );
+  if (!hasTests) {
+    showTerminal();
+    writeTerminal("Vitest test dosyası bulunamadı. *.test.* veya *.spec.* dosyası ekle.");
+    return;
+  }
+  const dependencies = [
+    packageData.dependencies,
+    packageData.devDependencies
+  ].filter(dependencies => dependencies && typeof dependencies === "object");
+  const hasVitestDependency = dependencies.some(dependencies => typeof dependencies.vitest === "string");
+  const installVitest = hasVitestDependency ? "" : `npm install --no-save vitest@${VITEST_VERSION} && `;
+  const command = `cd ${shellQuote(packageRoot || ".")} && npm install && ${installVitest}npx vitest run`;
+
+  el.vitestButton.disabled = true;
+  showTerminal();
+  await startWebContainerShell();
+  if (!webcontainerInputWriter) {
+    writeTerminal("Vitest başlatılamadı: önce Node.js WebContainer terminalini kullanılabilir hale getir.");
+    el.vitestButton.disabled = false;
+    return;
+  }
+  try {
+    await flushWebContainerFileSync();
+    clearTerminal();
+    writeTerminal("Vitest testleri çalıştırılıyor...");
+    await webcontainerInputWriter.write(`${command}\r`);
+  } catch (error) {
+    writeTerminal(`Vitest komutu gönderilemedi: ${error.message}`);
+    el.vitestButton.disabled = false;
+    return;
+  }
+  el.vitestButton.disabled = false;
+}
+
 document.querySelector("#runButton").addEventListener("click", runCode);
+el.vitestButton.addEventListener("click", runVitestTests);
 document.querySelector("#refreshPreview").addEventListener("click", () => {
   window.clearTimeout(previewStartupTimer);
   el.previewFrame.srcdoc = buildPreview();

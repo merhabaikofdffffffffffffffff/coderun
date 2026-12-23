@@ -272,8 +272,8 @@ button { color: inherit; cursor: pointer; }
   line-height: 1;
 }
 .file-delete:hover { background: #3a2024; color: #ff7b82; }
-.file-icon { width: 21px; height: 18px; flex: none; display: grid; place-items: center; border-radius: 3px; background: #22252c; color: var(--purple); font-size: 8px; font-weight: 800; }
-.archive-icon { width: 25px; color: #e9bd73; background: #332b20; }
+.file-icon { width: 18px; height: 18px; flex: none; display: inline-grid; place-items: center; color: var(--purple); font-size: 16px; }
+.archive-icon { color: #e9bd73; }
 
 .editor-pane {
   min-width: 0;
@@ -362,6 +362,18 @@ button { color: inherit; cursor: pointer; }
   letter-spacing: .5px;
 }
 .terminal-tabs button.active { border-bottom-color: var(--accent); color: #dfe3e8; }
+.terminal-tool {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  margin-left: 12px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: #a7ef45;
+  font-size: 16px;
+}
+.terminal-tool:hover { background: #222630; }
 .terminal-start {
   margin-left: auto;
   margin-right: 10px;

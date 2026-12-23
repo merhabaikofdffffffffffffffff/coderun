@@ -76,6 +76,22 @@ AI-generated predictions.
 Use the × beside a file in the sidebar to remove it. CodeRun asks for
 confirmation before deleting the file from the saved workspace.
 
+## Formatting, Markdown, and tests
+
+Use the editor's format icon for Prettier formatting in JavaScript, TypeScript,
+HTML, CSS, JSON, Markdown, YAML, and GraphQL files. Markdown previews are
+rendered with markdown-it and sanitized with DOMPurify. Sidebar file icons use
+the official VS Code Codicons font.
+
+The beaker button in the terminal runs Vitest for the active Node project. The
+project must contain `package.json` and at least one `*.test.*` or `*.spec.*`
+file. If Vitest is not already a project dependency, CodeRun installs it into
+the WebContainer without adding it to `package.json`. Tests execute project
+code, so run them only for ZIPs you trust.
+
+Codicons are from Microsoft Visual Studio Code and are licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
 ## Environment variables
 
 Use the **Env** button to apply name/value pairs for the current browser tab.
