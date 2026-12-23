@@ -173,7 +173,10 @@ const el = {
   deleteConfirmModal: document.querySelector("#deleteConfirmModal"),
   deleteConfirmName: document.querySelector("#deleteConfirmName"),
   cancelDeleteFileButton: document.querySelector("#cancelDeleteFile"),
-  confirmDeleteFileButton: document.querySelector("#confirmDeleteFile")
+  confirmDeleteFileButton: document.querySelector("#confirmDeleteFile"),
+  environmentModal: document.querySelector("#environmentModal"),
+  environmentRows: document.querySelector("#environmentRows"),
+  environmentStatus: document.querySelector("#environmentStatus")
 };
 
 const editorRoot = createRoot(el.monacoMount);
@@ -188,6 +191,7 @@ const fitAddon = new FitAddon();
 let pasteDetectionTimer;
 let pasteDetectionRequest = 0;
 let extensionManager;
+let runtimeEnvironment = Object.create(null);
 const installedExtensionContributions = new Map();
 let extensionSnippetProviders = [];
 
@@ -637,13 +641,140 @@ function assetDataUrl(file) {
   return undefined;
 }
 
+function createEnvironmentRow(name = "", value = "") {
+  const row = document.createElement("div");
+  row.className = "env-row";
+  const keyInput = document.createElement("input");
+  keyInput.type = "text";
+  keyInput.placeholder = "VARIABLE_NAME";
+  keyInput.setAttribute("aria-label", "Variable name");
+  keyInput.autocomplete = "off";
+  keyInput.value = name;
+
+  const valueInput = document.createElement("input");
+  valueInput.type = "password";
+  valueInput.placeholder = "Value";
+  valueInput.setAttribute("aria-label", `${name || "Environment"} value`);
+  valueInput.autocomplete = "new-password";
+  valueInput.value = value;
+
+  const revealButton = document.createElement("button");
+  revealButton.type = "button";
+  revealButton.className = "env-reveal";
+  revealButton.textContent = "Göster";
+  revealButton.addEventListener("click", () => {
+    const reveal = valueInput.type === "password";
+    valueInput.type = reveal ? "text" : "password";
+    revealButton.textContent = reveal ? "Gizle" : "Göster";
+  });
+
+  const removeButton = document.createElement("button");
+  removeButton.type = "button";
+  removeButton.className = "env-remove";
+  removeButton.textContent = "×";
+  removeButton.setAttribute("aria-label", "Değişkeni kaldır");
+  removeButton.addEventListener("click", () => row.remove());
+
+  row.append(keyInput, valueInput, revealButton, removeButton);
+  return row;
+}
+
+function renderEnvironmentRows() {
+  el.environmentRows.replaceChildren();
+  const entries = Object.entries(runtimeEnvironment);
+  if (entries.length) {
+    entries.forEach(([name, value]) => el.environmentRows.append(createEnvironmentRow(name, value)));
+  } else {
+    el.environmentRows.append(createEnvironmentRow());
+  }
+}
+
+function openEnvironmentModal() {
+  renderEnvironmentRows();
+  el.environmentStatus.textContent = "";
+  el.environmentModal.classList.add("open");
+  el.environmentModal.setAttribute("aria-hidden", "false");
+  el.environmentRows.querySelector("input")?.focus();
+}
+
+function closeEnvironmentModal() {
+  el.environmentModal.classList.remove("open");
+  el.environmentModal.setAttribute("aria-hidden", "true");
+  el.environmentRows.replaceChildren();
+  el.environmentStatus.textContent = "";
+}
+
+function applyEnvironmentVariables() {
+  const rows = [...el.environmentRows.querySelectorAll(".env-row")];
+  if (rows.length > 50) {
+    el.environmentStatus.textContent = "En fazla 50 değişken ekleyebilirsin.";
+    return;
+  }
+  const next = Object.create(null);
+  let totalLength = 0;
+  for (const row of rows) {
+    const name = row.querySelector('input[type="text"]').value.trim();
+    const value = row.querySelector('input[type="password"], input[type="text"]:not([placeholder="VARIABLE_NAME"])')?.value ?? "";
+    if (!name && !value) continue;
+    if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(name) ||
+      ["__proto__", "prototype", "constructor"].includes(name)) {
+      el.environmentStatus.textContent = `Değişken adı geçersiz: ${name || "(boş)"}. Harf veya _ ile başla; harf, rakam ve _ kullan.`;
+      return;
+    }
+    if (Object.hasOwn(next, name)) {
+      el.environmentStatus.textContent = `Aynı isim birden fazla kullanılmış: ${name}.`;
+      return;
+    }
+    if (value.length > 10_000) {
+      el.environmentStatus.textContent = `${name} değeri 10.000 karakter sınırını aşıyor.`;
+      return;
+    }
+    totalLength += name.length + value.length;
+    if (totalLength > 64_000) {
+      el.environmentStatus.textContent = "Toplam environment değişkeni boyutu 64.000 karakteri aşıyor.";
+      return;
+    }
+    next[name] = value;
+  }
+  runtimeEnvironment = next;
+  closeEnvironmentModal();
+  showTerminal();
+  writeTerminal(`${Object.keys(runtimeEnvironment).length} environment değişkeni bu sekme için uygulandı; diske veya paylaşım bağlantısına kaydedilmedi.`);
+}
+
+document.querySelector("#environmentButton").addEventListener("click", openEnvironmentModal);
+document.querySelector("#closeEnvironmentButton").addEventListener("click", closeEnvironmentModal);
+document.querySelector("#cancelEnvironmentButton").addEventListener("click", closeEnvironmentModal);
+document.querySelector("#addEnvironmentVariableButton").addEventListener("click", () => {
+  if (el.environmentRows.querySelectorAll(".env-row").length >= 50) {
+    el.environmentStatus.textContent = "En fazla 50 değişken ekleyebilirsin.";
+    return;
+  }
+  el.environmentRows.append(createEnvironmentRow());
+  el.environmentRows.querySelector(".env-row:last-child input")?.focus();
+  el.environmentStatus.textContent = "";
+});
+document.querySelector("#saveEnvironmentButton").addEventListener("click", applyEnvironmentVariables);
+el.environmentModal.addEventListener("click", event => {
+  if (event.target === el.environmentModal) closeEnvironmentModal();
+});
+
+function previewEnvironmentScript() {
+  const serialized = JSON.stringify(runtimeEnvironment)
+    .replace(/</g, "\\u003c")
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029");
+  return `<script>globalThis.__CODERUN_ENV__=${serialized};globalThis.process={env:globalThis.__CODERUN_ENV__};<\/script>`;
+}
+
 function buildPreview() {
   const active = getFile(state.activeFile);
   const htmlFile = active?.language === "HTML" ? active
     : state.files.find(f => /(^|\/)index\.html$/i.test(f.name));
   const safeJs = code => code.replace(/<\/script/gi, "<\\/script");
+  const environmentScript = previewEnvironmentScript();
   const tensorflowPreviewScript = '<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"><\/script>';
-  if (active?.language === "JavaScript" && !htmlFile) return `${tensorflowPreviewScript}${consoleBridge}<script>${safeJs(active.content)}<\/script>`;
+  if (active?.language === "JavaScript" && !htmlFile) return `${environmentScript}${tensorflowPreviewScript}${consoleBridge}<script>${safeJs(active.content)}<\/script>`;
   if (htmlFile) {
     const dir = htmlFile.name.includes("/") ? htmlFile.name.slice(0, htmlFile.name.lastIndexOf("/") + 1) : "";
     const find = ref => resolveProjectFile(dir, ref);
@@ -673,9 +804,9 @@ function buildPreview() {
         return url ? `${name}="${url}"` : attribute;
       });
     if (/<head[^>]*>/i.test(html)) {
-      return html.replace(/<head[^>]*>/i, match => match + tensorflowPreviewScript + consoleBridge);
+      return html.replace(/<head[^>]*>/i, match => match + environmentScript + tensorflowPreviewScript + consoleBridge);
     }
-    return tensorflowPreviewScript + consoleBridge + html;
+    return environmentScript + tensorflowPreviewScript + consoleBridge + html;
   }
   if (active?.language === "CSS") return `<style>${active.content}</style><main style="padding:32px;font-family:sans-serif"><h2>CSS Önizleme</h2></main>`;
   if (active?.language === "Markdown") return `<pre style="padding:24px;font-family:monospace;white-space:pre-wrap">${escapeHtml(active.content)}</pre>`;
@@ -718,6 +849,11 @@ async function runWithPiston(file, language) {
   const runtime = PISTON_RUNTIMES[language];
   if (!runtime) {
     throw new Error(`${language} için Piston çalıştırma desteği yapılandırılmamış.`);
+  }
+  if (Object.keys(runtimeEnvironment).length) {
+    clearTerminal();
+    writeTerminal("Bu Piston API'si environment variables desteklemiyor. Değerler gönderilmedi ve kod çalıştırılmadı. Değişkenleri kullanmak için environment desteği olan güvenilir bir executor gerekir.");
+    return;
   }
   const runButton = document.querySelector("#runButton");
   runButton.disabled = true;
@@ -805,6 +941,7 @@ document.addEventListener("keydown", event => {
     el.previewPane.classList.remove("fullscreen");
     closeProjectModal();
     closeDeleteConfirmation();
+    closeEnvironmentModal();
   }
 });
 

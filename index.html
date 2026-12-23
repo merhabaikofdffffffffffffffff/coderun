@@ -35,6 +35,9 @@
             <svg viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.7 10.7 6.6-4.4m-6.6 7 6.6 4.4"/></svg>
             <span>Paylaş</span>
           </button>
+          <button class="icon-button env-button" id="environmentButton" title="Environment Variables" aria-label="Environment Variables">
+            <span>Env</span>
+          </button>
 
           <div class="language-wrap">
             <button class="language-button" id="languageButton" type="button">
@@ -137,6 +140,28 @@
           <button id="cancelDeleteFile">İptal</button>
           <button id="confirmDeleteFile">Evet</button>
         </div>
+      </section>
+    </div>
+    <div class="env-modal" id="environmentModal" aria-hidden="true">
+      <section class="env-dialog" role="dialog" aria-modal="true" aria-labelledby="environmentTitle">
+        <header class="env-dialog-header">
+          <div>
+            <h2 id="environmentTitle">Environment Variables</h2>
+            <p>Bu değerler yalnızca bu sekmede tutulur; dosyalara veya paylaşım bağlantılarına kaydedilmez.</p>
+          </div>
+          <button class="env-close" id="closeEnvironmentButton" aria-label="Kapat">×</button>
+        </header>
+        <div class="env-security-note">
+          Önizleme kodu bu değerleri okuyabilir ve ağa gönderebilir. Yalnızca güvendiğin kodda kullan.
+          Piston uzaktaki çalıştırıcısı değişkenleri desteklemediğinden, Python/C++/Java/Go/TypeScript çalıştırmalarına gönderilmez.
+        </div>
+        <div class="env-rows" id="environmentRows"></div>
+        <button class="env-add" id="addEnvironmentVariableButton" type="button">+ Değişken ekle</button>
+        <div class="env-status" id="environmentStatus" role="status"></div>
+        <footer class="env-actions">
+          <button id="cancelEnvironmentButton" type="button">İptal</button>
+          <button id="saveEnvironmentButton" type="button">Uygula</button>
+        </footer>
       </section>
     </div>
     <script type="module" src="/src/main.js"></script>

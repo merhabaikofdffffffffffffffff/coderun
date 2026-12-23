@@ -61,6 +61,19 @@ AI-generated predictions.
 Use the × beside a file in the sidebar to remove it. CodeRun asks for
 confirmation before deleting the file from the saved workspace.
 
+## Environment variables
+
+Use the **Env** button to apply name/value pairs for the current browser tab.
+Values are kept in memory only and are not written to workspace storage or
+shared project URLs. JavaScript and HTML preview code can read them through
+`process.env.NAME` or `globalThis.__CODERUN_ENV__.NAME`; preview code can also
+send them over the network, so only use trusted code with secrets.
+
+The public Piston API does not provide per-run environment variables. When
+variables are set, CodeRun blocks Piston execution rather than silently
+discarding or transmitting them. The Env panel does not configure Cloudflare
+Worker deployment secrets; manage those separately in Cloudflare.
+
 ## Open VSX and VSIX files
 
 The Extensions panel searches Open VSX through the Worker's fixed

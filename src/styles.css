@@ -79,6 +79,13 @@ button { color: inherit; cursor: pointer; }
   font-size: 12px;
   font-weight: 650;
 }
+.env-button {
+  width: auto;
+  padding: 0 10px;
+  color: #d7dbe2;
+  font-size: 11px;
+  font-weight: 700;
+}
 .icon-button svg, .preview-actions svg, .run-button svg, .language-button svg {
   width: 17px;
   height: 17px;
@@ -387,6 +394,14 @@ button { color: inherit; cursor: pointer; }
   .project-button span { display: none; }
   .run-button { padding: 0 10px; }
 }
+@media (max-width: 500px) {
+  .env-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .env-row input:first-child { grid-column: 1; grid-row: 1; }
+  .env-row input:nth-child(2) { grid-column: 1; grid-row: 2; }
+  .env-row .env-reveal { grid-column: 2; grid-row: 2; }
+  .env-row .env-remove { grid-column: 2; grid-row: 1; }
+  .env-button { width: 38px; padding: 0; justify-items: center; }
+}
 
 .ext-modal { position: fixed; inset: 0; z-index: 100; display: none; place-items: center; background: rgba(0,0,0,.6); }
 .ext-modal.open { display: grid; }
@@ -491,6 +506,60 @@ button { color: inherit; cursor: pointer; }
 }
 .delete-confirm-actions button:last-child { border-color: #a7ef45; background: #a7ef45; color: #111; }
 .delete-confirm-actions button:hover { filter: brightness(1.12); }
+.env-modal {
+  position: fixed;
+  z-index: 320;
+  inset: 0;
+  display: none;
+  place-items: center;
+  padding: 20px;
+  background: rgba(0, 0, 0, .72);
+}
+.env-modal.open { display: grid; }
+.env-dialog {
+  width: min(620px, 100%);
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid #30343c;
+  border-radius: 12px;
+  background: #101216;
+  box-shadow: 0 24px 80px rgba(0, 0, 0, .55);
+}
+.env-dialog-header { display: flex; justify-content: space-between; gap: 16px; padding: 20px 20px 12px; }
+.env-dialog-header h2 { margin: 0 0 6px; font-size: 18px; }
+.env-dialog-header p { margin: 0; color: #9299a4; font-size: 12px; line-height: 1.5; }
+.env-close {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #171a20;
+  color: #b7bdc7;
+  font-size: 20px;
+}
+.env-security-note { margin: 0 20px 12px; padding: 10px 12px; border: 1px solid #514326; border-radius: 7px; background: #211d14; color: #e5c779; font-size: 11px; line-height: 1.5; }
+.env-rows { overflow: auto; padding: 0 20px; }
+.env-row { display: grid; grid-template-columns: minmax(110px, .8fr) minmax(130px, 1fr) auto auto; gap: 7px; margin: 0 0 8px; }
+.env-row input { min-width: 0; height: 36px; border: 1px solid #30343c; border-radius: 6px; padding: 0 9px; background: #0b0c0f; color: #f4f5f7; font: 12px ui-monospace, monospace; }
+.env-row button, .env-add, .env-actions button {
+  margin: 0;
+  min-height: 34px;
+  border: 1px solid #30343c;
+  border-radius: 6px;
+  padding: 0 10px;
+  background: #171a20;
+  color: #d7dbe2;
+  font-size: 11px;
+}
+.env-row .env-remove { width: 34px; padding: 0; color: #ff8b91; font-size: 17px; }
+.env-add { align-self: flex-start; margin: 4px 20px 0; }
+.env-status { min-height: 22px; padding: 7px 20px 0; color: #ff8b91; font-size: 11px; }
+.env-actions { display: flex; justify-content: flex-end; gap: 8px; padding: 8px 20px 20px; }
+.env-actions button:last-child { border-color: #a7ef45; background: #a7ef45; color: #111; }
+.env-row button:hover, .env-add:hover, .env-actions button:hover, .env-close:hover { filter: brightness(1.15); }
 .project-pickers { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 20px 14px; }
 .project-pickers button, .project-queue-heading button, .project-cancel {
   min-height: 34px;
