@@ -30,12 +30,26 @@ describe("image OCR HTML generation", () => {
     expect(html).toContain("<style>");
     expect(html).toContain('lang="tr"');
     expect(html).toContain("--x:10%;--y:10%;--w:20%;--h:8%");
-    expect(html).toContain("--font-size:3cqw");
     expect(html).toContain("Başlık &lt;test&gt;");
     expect(html).not.toContain("Başlık <test>");
-    expect(html).toContain("width: max-content; min-width: max(var(--w), 1%);");
+    expect(html).toContain("width: max-content; min-width: var(--w); max-width: calc(var(--w) + 4px);");
     expect(html).toContain("overflow: visible");
     expect(html).toContain("font-size: var(--font-size)");
+  });
+
+  it("fits OCR font size to both the text height and available box width", () => {
+    const text = "Paste";
+    const width = 30;
+    const height = 20;
+    const imageWidth = 1000;
+    const html = buildImageHtml([
+      { text, bbox: { x0: 0, y0: 0, x1: width, y1: height } }
+    ], imageWidth, 100);
+    const fontSizeCqw = Number(html.match(/--font-size:([\d.]+)cqw/)?.[1]);
+    const expectedFontSize = Math.min(height * 0.72, (width / text.length) * 1.65);
+
+    expect(fontSizeCqw * imageWidth / 100).toBeCloseTo(expectedFontSize);
+    expect(html).toContain("max-width: calc(var(--w) + 4px)");
   });
 
   it("creates an empty but valid canvas for images without recognized text", () => {
@@ -225,6 +239,15 @@ describe("image OCR HTML generation", () => {
       { text: "Scam", x: 600 }
     ]);
     expect(filterReliableOcrWords(words).some(word => word.text === "★")).toBe(false);
+  });
+
+  it("keeps adjacent button labels in separate OCR blocks when their gap exceeds 0.85 word heights", () => {
+    const words = [
+      { text: "Paste", confidence: 95, bbox: { x0: 10, y0: 10, x1: 50, y1: 30 } },
+      { text: "Delete", confidence: 95, bbox: { x0: 68, y0: 10, x1: 108, y1: 30 } }
+    ];
+
+    expect(clusterOcrWords(words, 70).map(group => group.text)).toEqual(["Paste", "Delete"]);
   });
 
   it("replaces OCR foreground pixels with the local background for vector tracing", () => {

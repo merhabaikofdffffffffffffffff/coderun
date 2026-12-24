@@ -580,7 +580,7 @@ export function clusterOcrWords(words, minimumConfidence = 85) {
       const maxHeight = Math.max(wordHeight, groupHeight);
       const verticalDistance = Math.abs(wordCenter - groupCenter);
       const horizontalGap = word.bbox.x0 - group.bbox.x1;
-      if (verticalDistance > maxHeight * 0.65 || horizontalGap > maxHeight * 2.5) continue;
+      if (verticalDistance > maxHeight * 0.65 || horizontalGap > wordHeight * 0.85) continue;
       if (verticalDistance < closestDistance) {
         closestGroup = group;
         closestDistance = verticalDistance;
@@ -892,13 +892,18 @@ export function buildImageHtml(lines, width, height, analysis = {}) {
   const textBlocks = (analysis.artworkFallback ? [] : lines)
     .filter(line => typeof line.text === "string" && line.text.trim() && line.bbox)
     .map(line => {
+      const text = line.text.trim();
       const x = bounded(line.bbox.x0, imageWidth);
       const y = bounded(line.bbox.y0, imageHeight);
       const blockWidth = Math.max(0, bounded(line.bbox.x1, imageWidth) - x);
       const blockHeight = Math.max(0, bounded(line.bbox.y1, imageHeight) - y);
-      const fontSize = (blockHeight / imageWidth) * 100 * 0.75;
+      const fontSize = Math.min(
+        blockHeight * 0.72,
+        (blockWidth / Math.max(1, text.length)) * 1.65
+      );
+      const fontSizeCqw = (fontSize / imageWidth) * 100;
       const textStyle = analysis.textStyles?.get(line) || { color: "#172033", bold: false };
-      return `<span class="text-block" style="--x:${(x / imageWidth) * 100}%;--y:${(y / imageHeight) * 100}%;--w:${(blockWidth / imageWidth) * 100}%;--h:${(blockHeight / imageHeight) * 100}%;--font-size:${fontSize}cqw;--text-color:${textStyle.color};--font-weight:${textStyle.bold ? 700 : 400}">${escapeHtml(line.text.trim())}</span>`;
+      return `<span class="text-block" style="--x:${(x / imageWidth) * 100}%;--y:${(y / imageHeight) * 100}%;--w:${(blockWidth / imageWidth) * 100}%;--h:${(blockHeight / imageHeight) * 100}%;--font-size:${fontSizeCqw}cqw;--text-color:${textStyle.color};--font-weight:${textStyle.bold ? 700 : 400}">${escapeHtml(text)}</span>`;
     });
 
   return `<!doctype html>
@@ -918,7 +923,7 @@ export function buildImageHtml(lines, width, height, analysis = {}) {
     .photo-base { position: absolute; z-index: 1; inset: 0; width: 100%; height: 100%; object-fit: fill; pointer-events: none; }
     .color-region { position: absolute; z-index: 1; left: var(--x); top: var(--y); width: var(--w); height: var(--h); border-radius: var(--radius); background: var(--region-gradient, var(--region-color)); box-shadow: var(--region-shadow, none); }
     .visual-slice { position: absolute; z-index: 2; left: var(--x); top: var(--y); width: var(--w); height: var(--h); object-fit: fill; }
-    .text-block { position: absolute; z-index: 3; left: var(--x); top: var(--y); width: max-content; min-width: max(var(--w), 1%); min-height: var(--h); display: flex; align-items: center; overflow: visible; color: var(--text-color); font-size: var(--font-size); font-weight: var(--font-weight); line-height: 1.15; white-space: nowrap; }
+    .text-block { position: absolute; z-index: 3; left: var(--x); top: var(--y); width: max-content; min-width: var(--w); max-width: calc(var(--w) + 4px); min-height: var(--h); display: flex; align-items: center; overflow: visible; color: var(--text-color); font-size: var(--font-size); font-weight: var(--font-weight); line-height: 1.15; white-space: nowrap; }
     @media (max-width: 600px) { body { padding: 12px; } .page { min-height: calc(100vh - 24px); } }
   </style>
 </head>
