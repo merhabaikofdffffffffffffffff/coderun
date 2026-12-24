@@ -4,6 +4,7 @@ import {
   buildImageHtml,
   filterReliableOcrLines,
   maskOcrTextForVector,
+  preparePotraceCanvas,
   quantizeImageForVector,
   sliceImageRegions,
   traceImageSvg
@@ -232,41 +233,68 @@ describe("image OCR HTML generation", () => {
     expect([...quantized.data.slice(36, 40)]).toEqual([32, 32, 32, 255]);
   });
 
-  it("configures ImageTracerJS for smooth, low-color tracing", () => {
+  it("upscales the cleaned image 4x in a crisp canvas for Potrace", () => {
+    const sourceContext = {
+      createImageData: (width, height) => ({ data: new Uint8ClampedArray(width * height * 4) }),
+      putImageData: vi.fn()
+    };
+    const scaledData = new Uint8ClampedArray(8 * 8 * 4);
+    for (let index = 0; index < scaledData.length; index += 4) {
+      scaledData.set([240, 240, 240, 255], index);
+    }
+    const targetContext = {
+      drawImage: vi.fn(),
+      getImageData: () => ({ width: 8, height: 8, data: scaledData }),
+      createImageData: (width, height) => ({ data: new Uint8ClampedArray(width * height * 4) }),
+      putImageData: vi.fn()
+    };
+    const sourceCanvas = { getContext: () => sourceContext };
+    const outputCanvas = { getContext: () => targetContext };
+    const canvases = [sourceCanvas, outputCanvas];
+    vi.stubGlobal("document", { createElement: () => canvases.shift() });
+
+    const canvas = preparePotraceCanvas({
+      width: 2,
+      height: 2,
+      data: new Uint8ClampedArray([
+        240, 240, 240, 255, 20, 20, 20, 255,
+        20, 20, 20, 255, 240, 240, 240, 255
+      ])
+    }, "#f0f0f0");
+
+    expect(canvas.width).toBe(8);
+    expect(canvas.height).toBe(8);
+    expect(targetContext.drawImage).toHaveBeenCalledWith(sourceCanvas, 0, 0, 8, 8);
+    expect(targetContext.imageSmoothingEnabled).toBe(false);
+    expect(targetContext.putImageData).toHaveBeenCalledTimes(1);
+  });
+
+  it("configures Potrace for smooth Bezier curves", async () => {
     let options;
-    const imageTracer = {
-      imagedataToSVG: (_imageData, traceOptions) => {
-        options = traceOptions;
-        return '<svg viewBox="0 0 1 1"></svg>';
-      }
+    const inputCanvas = {};
+    const potrace = async (source, traceOptions) => {
+      expect(source).toBe(inputCanvas);
+      options = traceOptions;
+      return '<svg viewBox="0 0 1 1"><path d="M0 0 C0 1 1 1 1 0"/></svg>';
     };
 
-    traceImageSvg(imageTracer, { width: 1, height: 1, data: new Uint8ClampedArray(4) });
+    await traceImageSvg(potrace, inputCanvas);
 
     expect(options).toMatchObject({
-      ltres: 1.5,
-      qtres: 0.5,
-      pathomit: 4,
-      rightangleenhance: false,
-      roundcoords: 2,
-      blurradius: 1,
-      blurdelta: 32,
-      colorsampling: 1,
-      numberofcolors: 8
+      turdsize: 2,
+      alphamax: 1,
+      opticurve: 1,
+      opttolerance: 0.2,
+      extractcolors: true,
+      posterizelevel: 2
     });
   });
 
-  it("uses a traced SVG layer instead of coarse grid and crop overlays", async () => {
-    const imageTracerModule = await import("imagetracerjs");
-    const imageTracer = imageTracerModule.default ?? imageTracerModule;
-    const data = new Uint8ClampedArray(8 * 8 * 4);
-    for (let y = 0; y < 8; y++) {
-      for (let x = 0; x < 8; x++) {
-        const color = x < 4 ? [20, 80, 160] : [240, 220, 80];
-        data.set([...color, 255], (y * 8 + x) * 4);
-      }
-    }
-    const svg = traceImageSvg(imageTracer, { width: 8, height: 8, data });
+  it("embeds the Potrace SVG layer instead of coarse grid and crop overlays", async () => {
+    const svg = await traceImageSvg(
+      async () => '<svg viewBox="0 0 8 8"><path d="M0 0 C0 8 8 8 8 0"/></svg>',
+      { width: 8, height: 8 }
+    );
     const html = buildImageHtml([], 8, 8, {
       vectorSvg: svg,
       regions: [{ x: 0, y: 0, width: 1, height: 1, color: "#123456" }],

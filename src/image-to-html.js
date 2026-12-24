@@ -651,29 +651,74 @@ export function quantizeImageForVector(imageData, backgroundColor) {
   return { width, height, data };
 }
 
-export function traceImageSvg(imageTracer, imageData) {
-  if (typeof imageTracer?.imagedataToSVG !== "function") {
-    throw new Error("ImageTracerJS ImageData API kullanılamıyor.");
+function sharpenImageData(imageData) {
+  const { width, height } = imageData;
+  const source = new Uint8ClampedArray(imageData.data);
+  const data = new Uint8ClampedArray(source);
+  for (let y = 1; y < height - 1; y++) {
+    for (let x = 1; x < width - 1; x++) {
+      const offset = (y * width + x) * 4;
+      for (let channel = 0; channel < 3; channel++) {
+        const neighbors =
+          source[offset - width * 4 + channel] +
+          source[offset + width * 4 + channel] +
+          source[offset - 4 + channel] +
+          source[offset + 4 + channel];
+        data[offset + channel] = 2 * source[offset + channel] - 0.25 * neighbors;
+      }
+    }
   }
-  const svg = imageTracer.imagedataToSVG(imageData, {
-    viewbox: true,
-    desc: false,
-    rightangleenhance: false,
-    numberofcolors: 8,
-    colorsampling: 1,
-    colorquantcycles: 1,
-    mincolorratio: 0,
-    pathomit: 4,
-    ltres: 1.5,
-    qtres: 0.5,
-    roundcoords: 2,
-    scale: 1,
-    blurradius: 1,
-    blurdelta: 32,
-    strokewidth: 0,
+  return { width, height, data };
+}
+
+export function preparePotraceCanvas(imageData, backgroundColor) {
+  if (typeof document === "undefined") {
+    throw new Error("Potrace için tarayıcı Canvas API'si gerekli.");
+  }
+  const cleaned = quantizeImageForVector(imageData, backgroundColor);
+  const sourceCanvas = document.createElement("canvas");
+  sourceCanvas.width = cleaned.width;
+  sourceCanvas.height = cleaned.height;
+  const sourceContext = sourceCanvas.getContext("2d");
+  if (!sourceContext) throw new Error("Potrace kaynağı için Canvas 2D kullanılamıyor.");
+  const sourcePixels = sourceContext.createImageData(cleaned.width, cleaned.height);
+  sourcePixels.data.set(cleaned.data);
+  sourceContext.putImageData(sourcePixels, 0, 0);
+
+  const scale = 4;
+  const canvas = document.createElement("canvas");
+  canvas.width = cleaned.width * scale;
+  canvas.height = cleaned.height * scale;
+  const context = canvas.getContext("2d", { willReadFrequently: true });
+  if (!context) throw new Error("Potrace görselini hazırlamak için Canvas 2D kullanılamıyor.");
+  context.imageSmoothingEnabled = false;
+  context.drawImage(sourceCanvas, 0, 0, canvas.width, canvas.height);
+
+  const sharpened = sharpenImageData(context.getImageData(0, 0, canvas.width, canvas.height));
+  const finalPixels = quantizeImageForVector(sharpened, backgroundColor);
+  const output = context.createImageData(canvas.width, canvas.height);
+  output.data.set(finalPixels.data);
+  context.putImageData(output, 0, 0);
+  return canvas;
+}
+
+export async function traceImageSvg(potrace, imageBitmapSource) {
+  if (typeof potrace !== "function") {
+    throw new Error("Potrace WASM API kullanılamıyor.");
+  }
+  const svg = await potrace(imageBitmapSource, {
+    turdsize: 2,
+    turnpolicy: 4,
+    alphamax: 1,
+    opticurve: 1,
+    opttolerance: 0.2,
+    pathonly: false,
+    extractcolors: true,
+    posterizelevel: 2,
+    posterizationalgorithm: 0
   });
-  if (typeof svg !== "string" || !svg.startsWith("<svg ") || !svg.endsWith("</svg>")) {
-    throw new Error("ImageTracerJS geçerli bir SVG üretemedi.");
+  if (typeof svg !== "string" || !/<svg(?:\s|>)/i.test(svg) || !/<\/svg>/i.test(svg)) {
+    throw new Error("Potrace geçerli bir SVG üretemedi.");
   }
   return svg;
 }

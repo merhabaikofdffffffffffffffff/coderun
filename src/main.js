@@ -13,7 +13,7 @@ import {
   buildImageHtml,
   filterReliableOcrLines,
   maskOcrTextForVector,
-  quantizeImageForVector,
+  preparePotraceCanvas,
   traceImageSvg
 } from "./image-to-html.js";
 import { resolveProjectPath } from "./project-preview.js";
@@ -26,6 +26,7 @@ import { detectLanguage } from "./language-detection.js";
 const PISTON_URL = import.meta.env.VITE_PISTON_API_URL || "https://emkc.org/api/v2/piston/execute";
 const VITEST_VERSION = "5.1.2";
 const markdownRenderer = new MarkdownIt({ html: false, linkify: true, breaks: true });
+let potraceModulePromise;
 const PISTON_RUNTIMES = {
   Python: { language: "python", version: "3.10.0", filename: "main.py" },
   C: { language: "c", version: "10.2.0", filename: "main.c" },
@@ -1381,6 +1382,21 @@ function setPreviewDocument(content) {
   el.previewFrame.srcdoc = content;
 }
 
+function loadPotraceWasm() {
+  if (!potraceModulePromise) {
+    potraceModulePromise = import("esm-potrace-wasm")
+      .then(async module => {
+        await module.init();
+        return module;
+      })
+      .catch(error => {
+        potraceModulePromise = undefined;
+        throw error;
+      });
+  }
+  return potraceModulePromise;
+}
+
 async function generateHtmlFromImage(image) {
   showTerminal();
   clearTerminal();
@@ -1432,11 +1448,10 @@ async function generateHtmlFromImage(image) {
     const imageAnalysis = analyzeImagePixels(imagePixels, width, height, lines, { vectorArtwork: true });
     imageAnalysis.useVectorArtwork = true;
     writeTerminal("Grafik katmanı vektörleştiriliyor...");
-    const imageTracerModule = await import("imagetracerjs");
-    const imageTracer = imageTracerModule.default ?? imageTracerModule;
+    const { potrace } = await loadPotraceWasm();
     const vectorInput = maskOcrTextForVector(imagePixels, lines, imageAnalysis.textStyles, width, height);
-    const quantizedVectorInput = quantizeImageForVector(vectorInput, imageAnalysis.background);
-    const vectorSvg = traceImageSvg(imageTracer, quantizedVectorInput);
+    const potraceCanvas = preparePotraceCanvas(vectorInput, imageAnalysis.background);
+    const vectorSvg = await traceImageSvg(potrace, potraceCanvas);
     const vectorOmitted = vectorSvg.length > 1_500_000;
     if (vectorOmitted) {
       imageAnalysis.artworkFallback = canvas.toDataURL("image/png");
