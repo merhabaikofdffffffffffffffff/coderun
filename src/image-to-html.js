@@ -662,8 +662,8 @@ export function maskOcrTextForVector(imageData, lines, textStyles, sourceWidth, 
     const scaleY = height / sourceHeight;
     const x0 = bounded(Math.floor((line.bbox.x0 - 4) * scaleX), width);
     const y0 = bounded(Math.floor((line.bbox.y0 - 4) * scaleY), height);
-    const x1 = bounded(Math.ceil((line.bbox.x1 + 4) * scaleX), width);
-    const y1 = bounded(Math.ceil((line.bbox.y1 + 4) * scaleY), height);
+    const x1 = bounded(Math.ceil((line.bbox.x1 + 8) * scaleX), width);
+    const y1 = bounded(Math.ceil((line.bbox.y1 + 8) * scaleY), height);
 
     for (let y = y0; y < y1; y++) {
       for (let x = x0; x < x1; x++) {
@@ -896,7 +896,7 @@ export function buildImageHtml(lines, width, height, analysis = {}) {
       const y = bounded(line.bbox.y0, imageHeight);
       const blockWidth = Math.max(0, bounded(line.bbox.x1, imageWidth) - x);
       const blockHeight = Math.max(0, bounded(line.bbox.y1, imageHeight) - y);
-      const fontSize = (blockHeight / imageWidth) * 100 * 0.78;
+      const fontSize = (blockHeight / imageWidth) * 100 * 0.75;
       const textStyle = analysis.textStyles?.get(line) || { color: "#172033", bold: false };
       return `<span class="text-block" style="--x:${(x / imageWidth) * 100}%;--y:${(y / imageHeight) * 100}%;--w:${(blockWidth / imageWidth) * 100}%;--h:${(blockHeight / imageHeight) * 100}%;--font-size:${fontSize}cqw;--text-color:${textStyle.color};--font-weight:${textStyle.bold ? 700 : 400}">${escapeHtml(line.text.trim())}</span>`;
     });
@@ -918,7 +918,7 @@ export function buildImageHtml(lines, width, height, analysis = {}) {
     .photo-base { position: absolute; z-index: 1; inset: 0; width: 100%; height: 100%; object-fit: fill; pointer-events: none; }
     .color-region { position: absolute; z-index: 1; left: var(--x); top: var(--y); width: var(--w); height: var(--h); border-radius: var(--radius); background: var(--region-gradient, var(--region-color)); box-shadow: var(--region-shadow, none); }
     .visual-slice { position: absolute; z-index: 2; left: var(--x); top: var(--y); width: var(--w); height: var(--h); object-fit: fill; }
-    .text-block { position: absolute; z-index: 3; left: var(--x); top: var(--y); width: max(var(--w), 1%); min-height: var(--h); display: flex; align-items: center; overflow: hidden; color: var(--text-color); font-size: clamp(4px, var(--font-size), 96px); font-weight: var(--font-weight); line-height: 1.15; white-space: nowrap; }
+    .text-block { position: absolute; z-index: 3; left: var(--x); top: var(--y); width: max-content; min-width: max(var(--w), 1%); min-height: var(--h); display: flex; align-items: center; overflow: visible; color: var(--text-color); font-size: var(--font-size); font-weight: var(--font-weight); line-height: 1.15; white-space: nowrap; }
     @media (max-width: 600px) { body { padding: 12px; } .page { min-height: calc(100vh - 24px); } }
   </style>
 </head>

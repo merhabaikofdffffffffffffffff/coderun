@@ -30,8 +30,12 @@ describe("image OCR HTML generation", () => {
     expect(html).toContain("<style>");
     expect(html).toContain('lang="tr"');
     expect(html).toContain("--x:10%;--y:10%;--w:20%;--h:8%");
+    expect(html).toContain("--font-size:3cqw");
     expect(html).toContain("Başlık &lt;test&gt;");
     expect(html).not.toContain("Başlık <test>");
+    expect(html).toContain("width: max-content; min-width: max(var(--w), 1%);");
+    expect(html).toContain("overflow: visible");
+    expect(html).toContain("font-size: var(--font-size)");
   });
 
   it("creates an empty but valid canvas for images without recognized text", () => {
@@ -266,9 +270,9 @@ describe("image OCR HTML generation", () => {
 
     expect([...masked.data.slice((4 * width + 4) * 4, (4 * width + 4) * 4 + 4)])
       .toEqual([238, 238, 238, 255]);
-    expect([...masked.data.slice((13 * width + 13) * 4, (13 * width + 13) * 4 + 4)])
+    expect([...masked.data.slice((17 * width + 17) * 4, (17 * width + 17) * 4 + 4)])
       .toEqual([238, 238, 238, 255]);
-    expect([...masked.data.slice((14 * width + 14) * 4, (14 * width + 14) * 4 + 4)])
+    expect([...masked.data.slice((18 * width + 18) * 4, (18 * width + 18) * 4 + 4)])
       .toEqual([17, 17, 17, 255]);
   });
 
