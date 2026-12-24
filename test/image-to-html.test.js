@@ -4,6 +4,7 @@ import {
   buildImageHtml,
   filterReliableOcrLines,
   maskOcrTextForVector,
+  quantizeImageForVector,
   sliceImageRegions,
   traceImageSvg
 } from "../src/image-to-html.js";
@@ -210,6 +211,49 @@ describe("image OCR HTML generation", () => {
     expect(masked.data[3]).toBe(255);
     expect([...masked.data.slice(4, 8)]).toEqual([240, 240, 240, 255]);
     expect(masked.data[11]).toBe(255);
+  });
+
+  it("snaps near-background and antialiased dark pixels to dominant colors", () => {
+    const pixels = [
+      [240, 240, 240], [240, 240, 240], [240, 240, 240], [240, 240, 240],
+      [212, 212, 212],
+      [32, 32, 32], [32, 32, 32], [32, 32, 32], [32, 32, 32],
+      [80, 80, 80]
+    ];
+    const imageData = {
+      width: pixels.length,
+      height: 1,
+      data: new Uint8ClampedArray(pixels.flatMap(color => [...color, 255]))
+    };
+
+    const quantized = quantizeImageForVector(imageData, "#f0f0f0");
+
+    expect([...quantized.data.slice(16, 20)]).toEqual([240, 240, 240, 255]);
+    expect([...quantized.data.slice(36, 40)]).toEqual([32, 32, 32, 255]);
+  });
+
+  it("configures ImageTracerJS for smooth, low-color tracing", () => {
+    let options;
+    const imageTracer = {
+      imagedataToSVG: (_imageData, traceOptions) => {
+        options = traceOptions;
+        return '<svg viewBox="0 0 1 1"></svg>';
+      }
+    };
+
+    traceImageSvg(imageTracer, { width: 1, height: 1, data: new Uint8ClampedArray(4) });
+
+    expect(options).toMatchObject({
+      ltres: 1.5,
+      qtres: 0.5,
+      pathomit: 4,
+      rightangleenhance: false,
+      roundcoords: 2,
+      blurradius: 1,
+      blurdelta: 32,
+      colorsampling: 1,
+      numberofcolors: 8
+    });
   });
 
   it("uses a traced SVG layer instead of coarse grid and crop overlays", async () => {

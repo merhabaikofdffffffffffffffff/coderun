@@ -594,29 +594,83 @@ export function maskOcrTextForVector(imageData, lines, textStyles, sourceWidth, 
   return { width, height, data };
 }
 
+export function quantizeImageForVector(imageData, backgroundColor) {
+  const { width, height } = imageData;
+  const data = new Uint8ClampedArray(imageData.data);
+  const background = parseHexColor(backgroundColor) || [255, 255, 255];
+  const buckets = new Map();
+  let foregroundPixels = 0;
+
+  for (let offset = 0; offset < data.length; offset += 4) {
+    const color = [data[offset], data[offset + 1], data[offset + 2]];
+    if (data[offset + 3] < 128 || colorDistance(color, background) <= 54) continue;
+    const key = color.map(channel => Math.floor(channel / 32)).join(",");
+    const bucket = buckets.get(key) || { count: 0, total: [0, 0, 0] };
+    bucket.count++;
+    bucket.total[0] += color[0];
+    bucket.total[1] += color[1];
+    bucket.total[2] += color[2];
+    buckets.set(key, bucket);
+    foregroundPixels++;
+  }
+
+  const minimumBucketSize = Math.max(2, Math.ceil(foregroundPixels * 0.001));
+  const palette = [...buckets.values()]
+    .filter(bucket => bucket.count >= minimumBucketSize)
+    .sort((first, second) => second.count - first.count)
+    .slice(0, 7)
+    .map(bucket => bucket.total.map(channel => Math.round(channel / bucket.count)));
+  if (!palette.length && buckets.size) {
+    const dominant = [...buckets.values()].sort((first, second) => second.count - first.count)[0];
+    palette.push(dominant.total.map(channel => Math.round(channel / dominant.count)));
+  }
+
+  for (let offset = 0; offset < data.length; offset += 4) {
+    const color = [data[offset], data[offset + 1], data[offset + 2]];
+    if (data[offset + 3] < 128 || colorDistance(color, background) <= 54) {
+      data[offset] = background[0];
+      data[offset + 1] = background[1];
+      data[offset + 2] = background[2];
+      data[offset + 3] = 255;
+      continue;
+    }
+
+    let nearest = background;
+    let nearestDistance = colorDistance(color, background);
+    for (const candidate of palette) {
+      const distance = colorDistance(color, candidate);
+      if (distance >= nearestDistance) continue;
+      nearest = candidate;
+      nearestDistance = distance;
+    }
+    data[offset] = nearest[0];
+    data[offset + 1] = nearest[1];
+    data[offset + 2] = nearest[2];
+    data[offset + 3] = 255;
+  }
+  return { width, height, data };
+}
+
 export function traceImageSvg(imageTracer, imageData) {
-  if (typeof imageTracer?.imagedataToSVG !== "function" ||
-    typeof imageTracer.samplepalette2 !== "function") {
+  if (typeof imageTracer?.imagedataToSVG !== "function") {
     throw new Error("ImageTracerJS ImageData API kullanılamıyor.");
   }
-  const palette = imageTracer.samplepalette2(31, imageData)
-    .filter(color => color.a > 0);
-  palette.push({ r: 0, g: 0, b: 0, a: 0 });
   const svg = imageTracer.imagedataToSVG(imageData, {
     viewbox: true,
     desc: false,
     rightangleenhance: false,
-    numberofcolors: 32,
-    colorsampling: 0,
+    numberofcolors: 8,
+    colorsampling: 1,
     colorquantcycles: 1,
     mincolorratio: 0,
-    pathomit: 2,
-    ltres: 0.6,
-    qtres: 0.6,
-    roundcoords: 1,
+    pathomit: 4,
+    ltres: 1.5,
+    qtres: 0.5,
+    roundcoords: 2,
     scale: 1,
+    blurradius: 1,
+    blurdelta: 32,
     strokewidth: 0,
-    pal: palette
   });
   if (typeof svg !== "string" || !svg.startsWith("<svg ") || !svg.endsWith("</svg>")) {
     throw new Error("ImageTracerJS geçerli bir SVG üretemedi.");

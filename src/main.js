@@ -13,6 +13,7 @@ import {
   buildImageHtml,
   filterReliableOcrLines,
   maskOcrTextForVector,
+  quantizeImageForVector,
   traceImageSvg
 } from "./image-to-html.js";
 import { resolveProjectPath } from "./project-preview.js";
@@ -1434,7 +1435,8 @@ async function generateHtmlFromImage(image) {
     const imageTracerModule = await import("imagetracerjs");
     const imageTracer = imageTracerModule.default ?? imageTracerModule;
     const vectorInput = maskOcrTextForVector(imagePixels, lines, imageAnalysis.textStyles, width, height);
-    const vectorSvg = traceImageSvg(imageTracer, vectorInput);
+    const quantizedVectorInput = quantizeImageForVector(vectorInput, imageAnalysis.background);
+    const vectorSvg = traceImageSvg(imageTracer, quantizedVectorInput);
     const vectorOmitted = vectorSvg.length > 1_500_000;
     if (vectorOmitted) {
       imageAnalysis.artworkFallback = canvas.toDataURL("image/png");

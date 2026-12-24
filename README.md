@@ -94,13 +94,14 @@ Tesseract.js OCR, then create a single `index.html` with embedded CSS, sampled
 background color, positioned high-confidence text blocks, and a smoothed
 ImageTracerJS SVG artwork layer. OCR text pixels are replaced with their
 estimated local background before tracing, avoiding duplicate text and coarse
-grid/crop overlays in vector mode. If the SVG exceeds the size limit, one
-full-image PNG is used instead of grid fragments. Results below 85% confidence
-and isolated single-character OCR are ignored. Tesseract.js and ImageTracerJS
-are loaded on demand; the first OCR request also downloads Turkish and English
-recognition data. The result is a browser-side visual approximation; arbitrary
-screenshots cannot be converted to perfectly equivalent editable HTML by OCR
-and pixel heuristics alone.
+grid/crop overlays in vector mode. Near-background and antialiased colors are
+quantized before smooth, low-color tracing. If the SVG exceeds the size limit,
+one full-image PNG is used instead of grid fragments. Results below 85%
+confidence and isolated single-character OCR are ignored. Tesseract.js and
+ImageTracerJS are loaded on demand; the first OCR request also downloads
+Turkish and English recognition data. The result is a browser-side visual
+approximation; arbitrary screenshots cannot be converted to perfectly
+equivalent editable HTML by OCR and pixel heuristics alone.
 
 Codicons are from Microsoft Visual Studio Code and are licensed under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
