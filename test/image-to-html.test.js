@@ -3,6 +3,7 @@ import {
   analyzeImagePixels,
   buildImageHtml,
   filterReliableOcrLines,
+  isIconImage,
   maskOcrTextForVector,
   preparePotraceCanvas,
   quantizeImageForVector,
@@ -13,6 +14,12 @@ import {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("image OCR HTML generation", () => {
+  it("uses icon mode only when both dimensions are at most 320px", () => {
+    expect(isIconImage(320, 320)).toBe(true);
+    expect(isIconImage(321, 320)).toBe(false);
+    expect(isIconImage(320, 321)).toBe(false);
+  });
+
   it("embeds escaped text in a single HTML document and maps OCR boxes to percentages", () => {
     const html = buildImageHtml([
       { text: "Başlık <test>", bbox: { x0: 100, y0: 50, x1: 300, y1: 90 } }
@@ -187,6 +194,10 @@ describe("image OCR HTML generation", () => {
       validShortWord,
       { text: "belirsiz" }
     ])).toEqual([reliableLine, validShortWord]);
+    expect(filterReliableOcrLines([
+      { text: "Arama", confidence: 70 },
+      { text: "Düşük", confidence: 69 }
+    ], 70).map(line => line.text)).toEqual(["Arama"]);
   });
 
   it("replaces OCR foreground pixels with the local background for vector tracing", () => {
@@ -344,5 +355,19 @@ describe("image OCR HTML generation", () => {
     expect(html).not.toContain('class="visual-slice"');
     expect(html).not.toContain('class="color-region"');
     expect(html).not.toContain('class="text-block"');
+  });
+
+  it("keeps a full-color screenshot base while placing OCR text as live HTML", () => {
+    const line = { text: "Ara", bbox: { x0: 100, y0: 40, x1: 180, y1: 70 } };
+    const html = buildImageHtml([line], 1280, 720, {
+      useVectorArtwork: true,
+      photoBase: "data:image/png;base64,AA==",
+      textStyles: new Map([[line, { color: "#333333", bold: false }]])
+    });
+
+    expect(html).toContain('class="photo-base"');
+    expect(html).toContain("Ara</span>");
+    expect(html).toContain("--text-color:#333333");
+    expect(html).not.toContain('class="color-region"');
   });
 });

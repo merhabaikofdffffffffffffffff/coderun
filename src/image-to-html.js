@@ -519,10 +519,14 @@ export function analyzeImagePixels(imageData, sourceWidth, sourceHeight, lines =
   };
 }
 
-export function filterReliableOcrLines(lines) {
+export function isIconImage(width, height) {
+  return width <= 320 && height <= 320;
+}
+
+export function filterReliableOcrLines(lines, minimumConfidence = 85) {
   return lines.filter(line => {
     const text = line.text?.trim();
-    if (!text || !Number.isFinite(line.confidence) || line.confidence < 85) return false;
+    if (!text || !Number.isFinite(line.confidence) || line.confidence < minimumConfidence) return false;
     const characters = Array.from(text);
     return characters.length !== 1 || !/[\p{L}\p{N}]/u.test(characters[0]);
   });
@@ -791,7 +795,9 @@ export function buildImageHtml(lines, width, height, analysis = {}) {
     ? `<div class="vector-art" aria-hidden="true">${analysis.vectorSvg}</div>`
     : analysis.artworkFallback
       ? `<img class="artwork-fallback" aria-hidden="true" alt="" draggable="false" src="${escapeHtml(analysis.artworkFallback)}">`
-      : "";
+      : analysis.photoBase
+        ? `<img class="photo-base" aria-hidden="true" alt="" draggable="false" src="${escapeHtml(analysis.photoBase)}">`
+        : "";
   const regions = (useVectorArtwork ? [] : analysis.regions || []).map(region =>
     `<div class="color-region" aria-hidden="true" style="--x:${region.x * 100}%;--y:${region.y * 100}%;--w:${region.width * 100}%;--h:${region.height * 100}%;--region-color:${region.color};--radius:${region.radius * 100}cqw;--region-shadow:${region.shadow || "none"}"></div>`
   );
@@ -829,6 +835,7 @@ export function buildImageHtml(lines, width, height, analysis = {}) {
     .vector-art { position: absolute; z-index: 1; inset: 0; overflow: hidden; pointer-events: none; }
     .vector-art svg { display: block; width: 100%; height: 100%; }
     .artwork-fallback { position: absolute; z-index: 1; inset: 0; width: 100%; height: 100%; object-fit: fill; pointer-events: none; }
+    .photo-base { position: absolute; z-index: 1; inset: 0; width: 100%; height: 100%; object-fit: fill; pointer-events: none; }
     .color-region { position: absolute; z-index: 1; left: var(--x); top: var(--y); width: var(--w); height: var(--h); border-radius: var(--radius); background: var(--region-gradient, var(--region-color)); box-shadow: var(--region-shadow, none); }
     .visual-slice { position: absolute; z-index: 2; left: var(--x); top: var(--y); width: var(--w); height: var(--h); object-fit: fill; }
     .text-block { position: absolute; z-index: 3; left: var(--x); top: var(--y); width: max(var(--w), 1%); min-height: var(--h); display: flex; align-items: center; overflow: hidden; color: var(--text-color); font-size: clamp(4px, var(--font-size), 96px); font-weight: var(--font-weight); line-height: 1.15; white-space: nowrap; }

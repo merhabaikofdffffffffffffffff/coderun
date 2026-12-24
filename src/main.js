@@ -12,6 +12,7 @@ import {
   analyzeImagePixels,
   buildImageHtml,
   filterReliableOcrLines,
+  isIconImage,
   maskOcrTextForVector,
   preparePotraceCanvas,
   traceImageSvg
@@ -1415,7 +1416,8 @@ async function generateHtmlFromImage(image) {
 
     bitmap = await createImageBitmap(image);
     const { width, height } = bitmap;
-    const scale = Math.min(1, 720 / Math.max(width, height));
+    const iconMode = isIconImage(width, height);
+    const scale = iconMode ? Math.min(1, 720 / Math.max(width, height)) : 1;
     const canvas = document.createElement("canvas");
     canvas.width = Math.max(1, Math.round(width * scale));
     canvas.height = Math.max(1, Math.round(height * scale));
@@ -1440,23 +1442,33 @@ async function generateHtmlFromImage(image) {
     const recognizedLines = (data.blocks || []).flatMap(block =>
       (block.paragraphs || []).flatMap(paragraph => paragraph.lines || [])
     );
-    const lines = filterReliableOcrLines(recognizedLines);
+    const lines = filterReliableOcrLines(recognizedLines, iconMode ? 85 : 70);
     const discardedLines = recognizedLines.length - lines.length;
     if (discardedLines) writeTerminal(`${discardedLines} düşük güvenli veya tek karakterli OCR sonucu yok sayıldı.`);
     if (!lines.length) writeTerminal("Güvenilir metin bulunamadı; yalnızca görsel katmanları oluşturuluyor.");
 
     const imageAnalysis = analyzeImagePixels(imagePixels, width, height, lines, { vectorArtwork: true });
     imageAnalysis.useVectorArtwork = true;
-    writeTerminal("Grafik katmanı vektörleştiriliyor...");
-    const { potrace } = await loadPotraceWasm();
-    const vectorInput = maskOcrTextForVector(imagePixels, lines, imageAnalysis.textStyles, width, height);
-    const potraceCanvas = preparePotraceCanvas(vectorInput);
-    const vectorSvg = await traceImageSvg(potrace, potraceCanvas);
-    const vectorOmitted = vectorSvg.length > 1_500_000;
-    if (vectorOmitted) {
-      imageAnalysis.artworkFallback = canvas.toDataURL("image/png");
+    let vectorOmitted = false;
+    if (iconMode) {
+      writeTerminal("İkon modu: grafik katmanı vektörleştiriliyor...");
+      const { potrace } = await loadPotraceWasm();
+      const vectorInput = maskOcrTextForVector(imagePixels, lines, imageAnalysis.textStyles, width, height);
+      const potraceCanvas = preparePotraceCanvas(vectorInput);
+      const vectorSvg = await traceImageSvg(potrace, potraceCanvas);
+      vectorOmitted = vectorSvg.length > 1_500_000;
+      if (vectorOmitted) {
+        imageAnalysis.artworkFallback = canvas.toDataURL("image/png");
+      } else {
+        imageAnalysis.vectorSvg = vectorSvg;
+      }
     } else {
-      imageAnalysis.vectorSvg = vectorSvg;
+      writeTerminal("Ekran görüntüsü modu: renkli arka plan ve metin katmanları korunuyor...");
+      const imageWithoutText = maskOcrTextForVector(imagePixels, lines, imageAnalysis.textStyles, width, height);
+      const output = context.createImageData(canvas.width, canvas.height);
+      output.data.set(imageWithoutText.data);
+      context.putImageData(output, 0, 0);
+      imageAnalysis.photoBase = canvas.toDataURL("image/png");
     }
     const file = {
       name: "index.html",

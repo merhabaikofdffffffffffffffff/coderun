@@ -90,19 +90,16 @@ the WebContainer without adding it to `package.json`. Tests execute project
 code, so run them only for ZIPs you trust.
 
 Use **Resim Yükle** to analyze image pixels in a browser canvas and run
-Tesseract.js OCR, then create a single `index.html` with embedded CSS, sampled
-background color, positioned high-confidence text blocks, and a smoothed
-Potrace WASM SVG artwork layer. OCR text pixels are replaced with their
-estimated local background before tracing, avoiding duplicate text and coarse
-grid/crop overlays in vector mode. Near-background and antialiased colors are
-flattened against white, enlarged 8x, blurred, and thresholded to black and
-white before Bezier tracing. Tiny foreground components are removed. If the
-SVG exceeds the size limit, one full-image PNG is used instead of grid
-fragments. Results below 85% confidence and isolated single-character OCR are
-ignored. Tesseract.js and Potrace WASM are loaded on demand; the first OCR
-request also downloads Turkish and English recognition data. The result is a
-browser-side visual approximation; arbitrary screenshots cannot be converted
-to perfectly equivalent editable HTML by OCR and pixel heuristics alone.
+Tesseract.js OCR, then create a single `index.html` with embedded CSS. Images
+up to 320×320 use 8x binary preprocessing and Potrace WASM for smooth,
+single-color icon vectors; tiny foreground specks are removed. Larger images
+retain their original resolution and colors in a PNG base layer, with OCR text
+overlaid as editable HTML. Icon OCR requires 85% confidence; screenshot OCR
+uses 70%. Single-character OCR is ignored in both modes. Tesseract.js and
+Potrace WASM are loaded on demand; the first OCR request also downloads
+Turkish and English recognition data. The result is a browser-side visual
+approximation; arbitrary screenshots cannot be converted to perfectly
+equivalent editable HTML by OCR and pixel heuristics alone.
 
 Codicons are from Microsoft Visual Studio Code and are licensed under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
