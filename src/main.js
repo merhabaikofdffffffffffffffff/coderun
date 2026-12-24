@@ -1450,7 +1450,7 @@ async function generateHtmlFromImage(image) {
     writeTerminal("Grafik katmanı vektörleştiriliyor...");
     const { potrace } = await loadPotraceWasm();
     const vectorInput = maskOcrTextForVector(imagePixels, lines, imageAnalysis.textStyles, width, height);
-    const potraceCanvas = preparePotraceCanvas(vectorInput, imageAnalysis.background);
+    const potraceCanvas = preparePotraceCanvas(vectorInput);
     const vectorSvg = await traceImageSvg(potrace, potraceCanvas);
     const vectorOmitted = vectorSvg.length > 1_500_000;
     if (vectorOmitted) {

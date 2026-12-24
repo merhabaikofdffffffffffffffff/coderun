@@ -651,31 +651,88 @@ export function quantizeImageForVector(imageData, backgroundColor) {
   return { width, height, data };
 }
 
-function sharpenImageData(imageData) {
+function thresholdImageData(imageData) {
   const { width, height } = imageData;
-  const source = new Uint8ClampedArray(imageData.data);
-  const data = new Uint8ClampedArray(source);
-  for (let y = 1; y < height - 1; y++) {
-    for (let x = 1; x < width - 1; x++) {
-      const offset = (y * width + x) * 4;
-      for (let channel = 0; channel < 3; channel++) {
-        const neighbors =
-          source[offset - width * 4 + channel] +
-          source[offset + width * 4 + channel] +
-          source[offset - 4 + channel] +
-          source[offset + 4 + channel];
-        data[offset + channel] = 2 * source[offset + channel] - 0.25 * neighbors;
-      }
-    }
+  const data = new Uint8ClampedArray(imageData.data);
+  for (let offset = 0; offset < data.length; offset += 4) {
+    const alpha = data[offset + 3] / 255;
+    const red = data[offset] * alpha + 255 * (1 - alpha);
+    const green = data[offset + 1] * alpha + 255 * (1 - alpha);
+    const blue = data[offset + 2] * alpha + 255 * (1 - alpha);
+    const brightness = red * 0.2126 + green * 0.7152 + blue * 0.0722;
+    const thresholdColor = brightness < 160 ? 17 : 255;
+    data[offset] = thresholdColor;
+    data[offset + 1] = thresholdColor;
+    data[offset + 2] = thresholdColor;
+    data[offset + 3] = 255;
   }
   return { width, height, data };
 }
 
-export function preparePotraceCanvas(imageData, backgroundColor) {
+function flattenImageDataOnWhite(imageData) {
+  const { width, height } = imageData;
+  const data = new Uint8ClampedArray(imageData.data);
+  for (let offset = 0; offset < data.length; offset += 4) {
+    const alpha = data[offset + 3] / 255;
+    data[offset] = data[offset] * alpha + 255 * (1 - alpha);
+    data[offset + 1] = data[offset + 1] * alpha + 255 * (1 - alpha);
+    data[offset + 2] = data[offset + 2] * alpha + 255 * (1 - alpha);
+    data[offset + 3] = 255;
+  }
+  return { width, height, data };
+}
+
+function removeSmallForegroundComponents(imageData) {
+  const { width, height, data } = imageData;
+  const visited = new Uint8Array(width * height);
+  const minimumSize = 16;
+  for (let start = 0; start < visited.length; start++) {
+    if (visited[start]) continue;
+    const startOffset = start * 4;
+    if (data[startOffset] >= 128) continue;
+    const stack = [start];
+    const component = [];
+    visited[start] = 1;
+    let size = 0;
+
+    while (stack.length) {
+      const index = stack.pop();
+      const x = index % width;
+      const y = Math.floor(index / width);
+      size++;
+      if (size < minimumSize) component.push(index);
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (!dx && !dy) continue;
+          const nextX = x + dx;
+          const nextY = y + dy;
+          if (nextX < 0 || nextX >= width || nextY < 0 || nextY >= height) continue;
+          const next = nextY * width + nextX;
+          if (visited[next] || data[next * 4] >= 128) continue;
+          visited[next] = 1;
+          stack.push(next);
+        }
+      }
+    }
+
+    if (size < minimumSize) {
+      for (const index of component) {
+        const offset = index * 4;
+        data[offset] = 255;
+        data[offset + 1] = 255;
+        data[offset + 2] = 255;
+        data[offset + 3] = 255;
+      }
+    }
+  }
+  return imageData;
+}
+
+export function preparePotraceCanvas(imageData) {
   if (typeof document === "undefined") {
     throw new Error("Potrace için tarayıcı Canvas API'si gerekli.");
   }
-  const cleaned = quantizeImageForVector(imageData, backgroundColor);
+  const cleaned = flattenImageDataOnWhite(imageData);
   const sourceCanvas = document.createElement("canvas");
   sourceCanvas.width = cleaned.width;
   sourceCanvas.height = cleaned.height;
@@ -685,17 +742,20 @@ export function preparePotraceCanvas(imageData, backgroundColor) {
   sourcePixels.data.set(cleaned.data);
   sourceContext.putImageData(sourcePixels, 0, 0);
 
-  const scale = 4;
+  const scale = 8;
   const canvas = document.createElement("canvas");
   canvas.width = cleaned.width * scale;
   canvas.height = cleaned.height * scale;
   const context = canvas.getContext("2d", { willReadFrequently: true });
   if (!context) throw new Error("Potrace görselini hazırlamak için Canvas 2D kullanılamıyor.");
-  context.imageSmoothingEnabled = false;
+  context.fillStyle = "#ffffff";
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.imageSmoothingEnabled = true;
+  context.filter = "blur(2px)";
   context.drawImage(sourceCanvas, 0, 0, canvas.width, canvas.height);
 
-  const sharpened = sharpenImageData(context.getImageData(0, 0, canvas.width, canvas.height));
-  const finalPixels = quantizeImageForVector(sharpened, backgroundColor);
+  const thresholded = thresholdImageData(context.getImageData(0, 0, canvas.width, canvas.height));
+  const finalPixels = removeSmallForegroundComponents(thresholded);
   const output = context.createImageData(canvas.width, canvas.height);
   output.data.set(finalPixels.data);
   context.putImageData(output, 0, 0);
@@ -707,13 +767,13 @@ export async function traceImageSvg(potrace, imageBitmapSource) {
     throw new Error("Potrace WASM API kullanılamıyor.");
   }
   const svg = await potrace(imageBitmapSource, {
-    turdsize: 2,
+    turdsize: 10,
     turnpolicy: 4,
-    alphamax: 1,
+    alphamax: 1.2,
     opticurve: 1,
     opttolerance: 0.2,
     pathonly: false,
-    extractcolors: true,
+    extractcolors: false,
     posterizelevel: 2,
     posterizationalgorithm: 0
   });

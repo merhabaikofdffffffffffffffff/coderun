@@ -233,18 +233,26 @@ describe("image OCR HTML generation", () => {
     expect([...quantized.data.slice(36, 40)]).toEqual([32, 32, 32, 255]);
   });
 
-  it("upscales the cleaned image 4x in a crisp canvas for Potrace", () => {
+  it("flattens transparency, upscales 8x, blurs, thresholds, and removes tiny specks", () => {
     const sourceContext = {
       createImageData: (width, height) => ({ data: new Uint8ClampedArray(width * height * 4) }),
       putImageData: vi.fn()
     };
-    const scaledData = new Uint8ClampedArray(8 * 8 * 4);
+    const scaledData = new Uint8ClampedArray(16 * 16 * 4);
     for (let index = 0; index < scaledData.length; index += 4) {
       scaledData.set([240, 240, 240, 255], index);
     }
+    for (let y = 0; y < 4; y++) {
+      for (let x = 0; x < 4; x++) {
+        scaledData.set([159, 159, 159, 255], (y * 16 + x) * 4);
+      }
+    }
+    scaledData.set([160, 160, 160, 255], (5 * 16 + 5) * 4);
+    scaledData.set([0, 0, 0, 255], (8 * 16 + 8) * 4);
     const targetContext = {
+      fillRect: vi.fn(),
       drawImage: vi.fn(),
-      getImageData: () => ({ width: 8, height: 8, data: scaledData }),
+      getImageData: () => ({ width: 16, height: 16, data: scaledData }),
       createImageData: (width, height) => ({ data: new Uint8ClampedArray(width * height * 4) }),
       putImageData: vi.fn()
     };
@@ -257,16 +265,24 @@ describe("image OCR HTML generation", () => {
       width: 2,
       height: 2,
       data: new Uint8ClampedArray([
-        240, 240, 240, 255, 20, 20, 20, 255,
+        20, 20, 20, 0, 20, 20, 20, 255,
         20, 20, 20, 255, 240, 240, 240, 255
       ])
-    }, "#f0f0f0");
+    });
 
-    expect(canvas.width).toBe(8);
-    expect(canvas.height).toBe(8);
-    expect(targetContext.drawImage).toHaveBeenCalledWith(sourceCanvas, 0, 0, 8, 8);
-    expect(targetContext.imageSmoothingEnabled).toBe(false);
+    expect([...sourceContext.putImageData.mock.calls[0][0].data.slice(0, 4)]).toEqual([255, 255, 255, 255]);
+    expect(canvas.width).toBe(16);
+    expect(canvas.height).toBe(16);
+    expect(targetContext.fillStyle).toBe("#ffffff");
+    expect(targetContext.fillRect).toHaveBeenCalledWith(0, 0, 16, 16);
+    expect(targetContext.drawImage).toHaveBeenCalledWith(sourceCanvas, 0, 0, 16, 16);
+    expect(targetContext.imageSmoothingEnabled).toBe(true);
+    expect(targetContext.filter).toBe("blur(2px)");
     expect(targetContext.putImageData).toHaveBeenCalledTimes(1);
+    const output = targetContext.putImageData.mock.calls[0][0].data;
+    expect([...output.slice(0, 4)]).toEqual([17, 17, 17, 255]);
+    expect([...output.slice((5 * 16 + 5) * 4, (5 * 16 + 5) * 4 + 4)]).toEqual([255, 255, 255, 255]);
+    expect([...output.slice((8 * 16 + 8) * 4, (8 * 16 + 8) * 4 + 4)]).toEqual([255, 255, 255, 255]);
   });
 
   it("configures Potrace for smooth Bezier curves", async () => {
@@ -281,11 +297,11 @@ describe("image OCR HTML generation", () => {
     await traceImageSvg(potrace, inputCanvas);
 
     expect(options).toMatchObject({
-      turdsize: 2,
-      alphamax: 1,
+      turdsize: 10,
+      alphamax: 1.2,
       opticurve: 1,
       opttolerance: 0.2,
-      extractcolors: true,
+      extractcolors: false,
       posterizelevel: 2
     });
   });

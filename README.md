@@ -95,8 +95,9 @@ background color, positioned high-confidence text blocks, and a smoothed
 Potrace WASM SVG artwork layer. OCR text pixels are replaced with their
 estimated local background before tracing, avoiding duplicate text and coarse
 grid/crop overlays in vector mode. Near-background and antialiased colors are
-quantized, then enlarged 4x and sharpened on Canvas before Bezier tracing. If
-the SVG exceeds the size limit, one full-image PNG is used instead of grid
+flattened against white, enlarged 8x, blurred, and thresholded to black and
+white before Bezier tracing. Tiny foreground components are removed. If the
+SVG exceeds the size limit, one full-image PNG is used instead of grid
 fragments. Results below 85% confidence and isolated single-character OCR are
 ignored. Tesseract.js and Potrace WASM are loaded on demand; the first OCR
 request also downloads Turkish and English recognition data. The result is a
