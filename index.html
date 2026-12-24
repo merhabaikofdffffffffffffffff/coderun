@@ -14,6 +14,11 @@
         </button>
 
         <div class="top-actions">
+          <input id="imageToHtmlInput" type="file" accept="image/*" hidden />
+          <button class="icon-button image-to-html-button" id="imageToHtmlButton" type="button" title="Görselden HTML üret" aria-label="Görselden HTML üret">
+            <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9" r="1.5"/><path d="m21 15-5-5L5 20"/></svg>
+            <span>Resim Yükle</span>
+          </button>
           <input id="fileInput" type="file" multiple hidden />
           <input id="zipInput" type="file" accept=".zip" hidden />
           <button class="icon-button file-select-button" id="openFilesButton" title="Bilgisayardan bir veya birden fazla dosya seç" aria-label="Bir veya birden fazla dosya seç">

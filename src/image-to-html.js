@@ -1,0 +1,670 @@
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, character => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#039;"
+  })[character]);
+}
+
+function bounded(value, maximum) {
+  return Math.min(maximum, Math.max(0, Number(value) || 0));
+}
+
+function quantizedColor(red, green, blue, bucketSize = 24) {
+  return [red, green, blue].map(channel => Math.floor(channel / bucketSize)).join(",");
+}
+
+function colorHex(red, green, blue) {
+  return `#${[red, green, blue].map(channel =>
+    Math.round(bounded(channel, 255)).toString(16).padStart(2, "0")
+  ).join("")}`;
+}
+
+function colorDistance(first, second) {
+  return Math.hypot(first[0] - second[0], first[1] - second[1], first[2] - second[2]);
+}
+
+function luminance(color) {
+  return color[0] * 0.2126 + color[1] * 0.7152 + color[2] * 0.0722;
+}
+
+function detectGradientAxis(first, middle, last) {
+  const firstDelta = middle.map((channel, index) => channel - first[index]);
+  const secondDelta = last.map((channel, index) => channel - middle[index]);
+  const firstLength = Math.hypot(...firstDelta);
+  const secondLength = Math.hypot(...secondDelta);
+  if (Math.min(firstLength, secondLength) < 1 || Math.max(firstLength, secondLength) > 40) return "";
+  const alignment = firstDelta.reduce((sum, channel, index) =>
+    sum + channel * secondDelta[index], 0) / (firstLength * secondLength);
+  const ratio = Math.max(firstLength, secondLength) / Math.min(firstLength, secondLength);
+  return alignment > 0.75 && ratio < 3 ? "smooth" : "";
+}
+
+function averageColor(pixels) {
+  if (!pixels.length) return [255, 255, 255];
+  const total = pixels.reduce((sum, color) => [
+    sum[0] + color[0],
+    sum[1] + color[1],
+    sum[2] + color[2]
+  ], [0, 0, 0]);
+  return total.map(channel => Math.round(channel / pixels.length));
+}
+
+function pixelAt(data, width, x, y) {
+  const offset = (y * width + x) * 4;
+  return [data[offset], data[offset + 1], data[offset + 2]];
+}
+
+function dominantCellColor(data, width, height, left, top, step) {
+  const buckets = new Map();
+  const right = Math.min(width, left + step);
+  const bottom = Math.min(height, top + step);
+  let variance = 0;
+  let edgeTotal = 0;
+  let edgeCount = 0;
+  for (let y = top; y < bottom; y++) {
+    for (let x = left; x < right; x++) {
+      const color = pixelAt(data, width, x, y);
+      const key = quantizedColor(...color);
+      const bucket = buckets.get(key) || { count: 0, total: [0, 0, 0] };
+      bucket.count++;
+      bucket.total[0] += color[0];
+      bucket.total[1] += color[1];
+      bucket.total[2] += color[2];
+      buckets.set(key, bucket);
+    }
+  }
+  const dominant = [...buckets.values()].sort((first, second) => second.count - first.count)[0];
+  const average = dominant.total.map(channel => Math.round(channel / dominant.count));
+  for (let y = top; y < bottom; y++) {
+    for (let x = left; x < right; x++) {
+      const color = pixelAt(data, width, x, y);
+      variance += colorDistance(color, average) ** 2;
+      for (const [dx, dy] of [[1, 0], [0, 1]]) {
+        if (x + dx >= right || y + dy >= bottom) continue;
+        edgeTotal += colorDistance(color, pixelAt(data, width, x + dx, y + dy));
+        edgeCount++;
+      }
+    }
+  }
+  return {
+    color: average,
+    texture: Math.max(
+      Math.sqrt(variance / Math.max(1, (right - left) * (bottom - top))),
+      edgeTotal / Math.max(1, edgeCount)
+    )
+  };
+}
+
+function findEdgeBackground(data, width, height) {
+  const colors = new Map();
+  const sampleStep = Math.max(1, Math.floor(Math.max(width, height) / 160));
+  const addSample = (x, y) => {
+    const color = pixelAt(data, width, x, y);
+    const key = quantizedColor(...color);
+    const bucket = colors.get(key) || { count: 0, total: [0, 0, 0] };
+    bucket.count++;
+    bucket.total[0] += color[0];
+    bucket.total[1] += color[1];
+    bucket.total[2] += color[2];
+    colors.set(key, bucket);
+  };
+
+  for (let x = 0; x < width; x += sampleStep) {
+    addSample(x, 0);
+    if (height > 1) addSample(x, height - 1);
+  }
+  for (let y = sampleStep; y < height - 1; y += sampleStep) {
+    addSample(0, y);
+    if (width > 1) addSample(width - 1, y);
+  }
+
+  const dominant = [...colors.values()].sort((first, second) => second.count - first.count)[0];
+  return dominant.total.map(channel => Math.round(channel / dominant.count));
+}
+
+function isTextPixel(color, background) {
+  return colorDistance(color, background) > 48;
+}
+
+function estimateTextStyle(data, width, height, line, sourceWidth, sourceHeight) {
+  const scaleX = width / sourceWidth;
+  const scaleY = height / sourceHeight;
+  const x0 = bounded(Math.floor(line.bbox.x0 * scaleX), width - 1);
+  const y0 = bounded(Math.floor(line.bbox.y0 * scaleY), height - 1);
+  const x1 = Math.max(x0 + 1, bounded(Math.ceil(line.bbox.x1 * scaleX), width));
+  const y1 = Math.max(y0 + 1, bounded(Math.ceil(line.bbox.y1 * scaleY), height));
+  const boxWidth = x1 - x0;
+  const boxHeight = y1 - y0;
+  const borderPixels = [];
+  const stepX = Math.max(1, Math.floor(boxWidth / 30));
+  const stepY = Math.max(1, Math.floor(boxHeight / 8));
+  const paddingX = Math.max(2, Math.floor(boxHeight * 0.35));
+  const paddingY = Math.max(2, Math.floor(boxHeight * 0.25));
+  const outerX0 = Math.max(0, x0 - paddingX);
+  const outerY0 = Math.max(0, y0 - paddingY);
+  const outerX1 = Math.min(width, x1 + paddingX);
+  const outerY1 = Math.min(height, y1 + paddingY);
+
+  for (let x = outerX0; x < outerX1; x += stepX) {
+    borderPixels.push(pixelAt(data, width, x, outerY0));
+    borderPixels.push(pixelAt(data, width, x, outerY1 - 1));
+  }
+  for (let y = outerY0; y < outerY1; y += stepY) {
+    borderPixels.push(pixelAt(data, width, outerX0, y));
+    borderPixels.push(pixelAt(data, width, outerX1 - 1, y));
+  }
+
+  const backgroundBuckets = new Map();
+  for (const color of borderPixels) {
+    const key = quantizedColor(...color);
+    const bucket = backgroundBuckets.get(key) || [];
+    bucket.push(color);
+    backgroundBuckets.set(key, bucket);
+  }
+  const localBackground = averageColor(
+    [...backgroundBuckets.values()].sort((first, second) => second.length - first.length)[0] || []
+  );
+
+  const inkBuckets = new Map();
+  let inkPixels = 0;
+  for (let y = y0; y < y1; y++) {
+    for (let x = x0; x < x1; x++) {
+      const color = pixelAt(data, width, x, y);
+      if (!isTextPixel(color, localBackground)) continue;
+      const key = quantizedColor(...color, 16);
+      const bucket = inkBuckets.get(key) || { count: 0, total: [0, 0, 0] };
+      bucket.count++;
+      bucket.total[0] += color[0];
+      bucket.total[1] += color[1];
+      bucket.total[2] += color[2];
+      inkBuckets.set(key, bucket);
+      inkPixels++;
+    }
+  }
+  const dominantInk = [...inkBuckets.values()].sort((first, second) => second.count - first.count)[0];
+  const inkColor = dominantInk
+    ? dominantInk.total.map(channel => Math.round(channel / dominantInk.count))
+    : localBackground[0] + localBackground[1] + localBackground[2] > 382
+      ? [24, 32, 48]
+      : [245, 247, 250];
+  const boxArea = Math.max(1, boxWidth * boxHeight);
+  const inkDensity = inkPixels / boxArea;
+
+  return {
+    color: colorHex(...inkColor),
+    bold: inkDensity > 0.22
+  };
+}
+
+function estimateCornerRadius(component, bounds, step) {
+  const rows = new Map();
+  const columns = new Map();
+  for (const index of component) {
+    const x = index % bounds.gridWidth;
+    const y = Math.floor(index / bounds.gridWidth);
+    if (!rows.has(y)) rows.set(y, []);
+    if (!columns.has(x)) columns.set(x, []);
+    rows.get(y).push(x);
+    columns.get(x).push(y);
+  }
+
+  const top = rows.get(bounds.minY) || [];
+  const bottom = rows.get(bounds.maxY) || [];
+  const left = columns.get(bounds.minX) || [];
+  const right = columns.get(bounds.maxX) || [];
+  const inset = Math.max(
+    Math.min(...top) - bounds.minX,
+    bounds.maxX - Math.max(...top),
+    Math.min(...bottom) - bounds.minX,
+    bounds.maxX - Math.max(...bottom),
+    Math.min(...left) - bounds.minY,
+    bounds.maxY - Math.max(...left),
+    Math.min(...right) - bounds.minY,
+    bounds.maxY - Math.max(...right),
+    0
+  );
+  return Math.min(inset * step, bounds.width * 0.12, bounds.height * 0.12);
+}
+
+function estimateBoxShadow(data, width, height, bounds, background, step) {
+  const sampleRing = distance => {
+    const colors = [];
+    const left = bounds.left - distance;
+    const right = bounds.right + distance;
+    const top = bounds.top - distance;
+    const bottom = bounds.bottom + distance;
+    const sampleStep = Math.max(1, Math.floor(step / 2));
+    for (let x = left; x <= right; x += sampleStep) {
+      if (x >= 0 && x < width && top >= 0) colors.push(pixelAt(data, width, x, top));
+      if (x >= 0 && x < width && bottom < height) colors.push(pixelAt(data, width, x, bottom));
+    }
+    for (let y = top; y <= bottom; y += sampleStep) {
+      if (y >= 0 && y < height && left >= 0) colors.push(pixelAt(data, width, left, y));
+      if (y >= 0 && y < height && right < width) colors.push(pixelAt(data, width, right, y));
+    }
+    return colors.length ? luminance(averageColor(colors)) : luminance(background);
+  };
+
+  const near = sampleRing(step);
+  const middle = sampleRing(step * 3);
+  const far = sampleRing(step * 6);
+  const backgroundLuminance = luminance(background);
+  const shadowDepth = far - near;
+  if (shadowDepth < 12 || Math.abs(far - backgroundLuminance) > 36 ||
+    near > middle - 2 || middle > far + 4) return undefined;
+  const alpha = Math.min(0.35, Math.max(0.04, shadowDepth / 255 * 1.5));
+  return `0 6px 18px rgba(0, 0, 0, ${alpha.toFixed(2)})`;
+}
+
+function detectColorRegions(data, width, height, background) {
+  const step = Math.max(2, Math.ceil(Math.max(width, height) / 180));
+  const gridWidth = Math.ceil(width / step);
+  const gridHeight = Math.ceil(height / step);
+  const gridSize = gridWidth * gridHeight;
+  const keys = new Array(gridSize);
+  const colors = new Array(gridSize);
+  const backgroundKey = quantizedColor(...background);
+
+  for (let gy = 0; gy < gridHeight; gy++) {
+    for (let gx = 0; gx < gridWidth; gx++) {
+      const index = gy * gridWidth + gx;
+      const x = gx * step;
+      const y = gy * step;
+      const { color } = dominantCellColor(data, width, height, x, y, step);
+      colors[index] = color;
+      const key = quantizedColor(...color);
+      if (key === backgroundKey || colorDistance(color, background) < 38) {
+        keys[index] = null;
+      } else {
+        keys[index] = key;
+      }
+    }
+  }
+
+  const visited = new Uint8Array(gridSize);
+  const regions = [];
+  for (let start = 0; start < gridSize; start++) {
+    if (!keys[start] || visited[start]) continue;
+    const key = keys[start];
+    const component = [];
+    const queue = [start];
+    visited[start] = 1;
+    let minX = gridWidth;
+    let minY = gridHeight;
+    let maxX = -1;
+    let maxY = -1;
+    const componentColors = [];
+
+    for (let cursor = 0; cursor < queue.length; cursor++) {
+      const index = queue[cursor];
+      const x = index % gridWidth;
+      const y = Math.floor(index / gridWidth);
+      component.push(index);
+      componentColors.push(colors[index]);
+      minX = Math.min(minX, x);
+      minY = Math.min(minY, y);
+      maxX = Math.max(maxX, x);
+      maxY = Math.max(maxY, y);
+
+      const neighbors = [
+        x > 0 ? index - 1 : -1,
+        x + 1 < gridWidth ? index + 1 : -1,
+        y > 0 ? index - gridWidth : -1,
+        y + 1 < gridHeight ? index + gridWidth : -1
+      ];
+      for (const neighbor of neighbors) {
+        if (neighbor < 0 || visited[neighbor] || keys[neighbor] !== key) continue;
+        visited[neighbor] = 1;
+        queue.push(neighbor);
+      }
+    }
+
+    const left = minX * step;
+    const top = minY * step;
+    const right = Math.min(width, (maxX + 1) * step);
+    const bottom = Math.min(height, (maxY + 1) * step);
+    const boxWidth = right - left;
+    const boxHeight = bottom - top;
+    const areaRatio = (component.length * step * step) / (width * height);
+    if (areaRatio < 0.0015 || boxWidth < width * 0.025 || boxHeight < height * 0.02) continue;
+
+    const bounds = {
+      gridWidth,
+      minX,
+      minY,
+      maxX,
+      maxY,
+      width: boxWidth,
+      height: boxHeight
+    };
+    const [red, green, blue] = averageColor(componentColors);
+    regions.push({
+      x: left / width,
+      y: top / height,
+      width: boxWidth / width,
+      height: boxHeight / height,
+      color: colorHex(red, green, blue),
+      radius: estimateCornerRadius(component, bounds, step) / width,
+      shadow: estimateBoxShadow(data, width, height, {
+        left,
+        top,
+        right,
+        bottom
+      }, background, step)
+    });
+  }
+
+  return regions.sort((first, second) =>
+    (second.width * second.height) - (first.width * first.height)
+  );
+}
+
+function detectVisualRegions(data, width, height, lines) {
+  const step = Math.max(2, Math.ceil(Math.max(width, height) / 180));
+  const gridWidth = Math.ceil(width / step);
+  const gridHeight = Math.ceil(height / step);
+  const gridSize = gridWidth * gridHeight;
+  const candidates = new Uint8Array(gridSize);
+  const visited = new Uint8Array(gridSize);
+  const cellColors = new Array(gridSize);
+  const eligible = new Uint8Array(gridSize);
+  const gradientAxes = new Array(gridSize);
+  const scaledLines = lines.filter(line => line.bbox).map(line => ({
+    x0: line.bbox.x0 * width / (line.sourceWidth || width),
+    y0: line.bbox.y0 * height / (line.sourceHeight || height),
+    x1: line.bbox.x1 * width / (line.sourceWidth || width),
+    y1: line.bbox.y1 * height / (line.sourceHeight || height)
+  }));
+
+  for (let gy = 0; gy < gridHeight; gy++) {
+    for (let gx = 0; gx < gridWidth; gx++) {
+      const index = gy * gridWidth + gx;
+      const x = gx * step;
+      const y = gy * step;
+      const { color, texture } = dominantCellColor(data, width, height, x, y, step);
+      cellColors[index] = color;
+      const centerX = x + step / 2;
+      const centerY = y + step / 2;
+      const overlapsText = scaledLines.some(line =>
+        centerX >= line.x0 - step * 1.5 && centerX <= line.x1 + step * 1.5 &&
+        centerY >= line.y0 - step * 1.5 && centerY <= line.y1 + step * 1.5
+      );
+      if (overlapsText) continue;
+      eligible[index] = 1;
+      if (texture >= 24) candidates[index] = 1;
+    }
+  }
+
+  for (let gy = 1; gy < gridHeight - 1; gy++) {
+    for (let gx = 1; gx < gridWidth - 1; gx++) {
+      const index = gy * gridWidth + gx;
+      if (!eligible[index]) continue;
+      const color = cellColors[index];
+      const horizontal = gx > 0 && gx + 1 < gridWidth &&
+        detectGradientAxis(cellColors[index - 1], color, cellColors[index + 1]);
+      const vertical = gy > 0 && gy + 1 < gridHeight &&
+        detectGradientAxis(cellColors[index - gridWidth], color, cellColors[index + gridWidth]);
+      if (horizontal || vertical) {
+        candidates[index] = 1;
+        gradientAxes[index] = horizontal && vertical ? "both" : horizontal ? "horizontal" : "vertical";
+      }
+    }
+  }
+
+  const regions = [];
+  for (let start = 0; start < gridSize; start++) {
+    if (!candidates[start] || visited[start]) continue;
+    const component = [];
+    const queue = [start];
+    visited[start] = 1;
+    let minX = gridWidth;
+    let minY = gridHeight;
+    let maxX = -1;
+    let maxY = -1;
+    let horizontalGradient = 0;
+    let verticalGradient = 0;
+
+    for (let cursor = 0; cursor < queue.length; cursor++) {
+      const index = queue[cursor];
+      const x = index % gridWidth;
+      const y = Math.floor(index / gridWidth);
+      if (gradientAxes[index] === "horizontal" || gradientAxes[index] === "both") horizontalGradient++;
+      if (gradientAxes[index] === "vertical" || gradientAxes[index] === "both") verticalGradient++;
+      component.push(index);
+      minX = Math.min(minX, x);
+      minY = Math.min(minY, y);
+      maxX = Math.max(maxX, x);
+      maxY = Math.max(maxY, y);
+      for (const neighbor of [
+        x > 0 ? index - 1 : -1,
+        x + 1 < gridWidth ? index + 1 : -1,
+        y > 0 ? index - gridWidth : -1,
+        y + 1 < gridHeight ? index + gridWidth : -1
+      ]) {
+        if (neighbor < 0 || visited[neighbor] || !candidates[neighbor]) continue;
+        visited[neighbor] = 1;
+        queue.push(neighbor);
+      }
+    }
+
+    const left = minX * step;
+    const top = minY * step;
+    const right = Math.min(width, (maxX + 1) * step);
+    const bottom = Math.min(height, (maxY + 1) * step);
+    const regionWidth = right - left;
+    const regionHeight = bottom - top;
+    const area = (component.length * step * step) / (width * height);
+    if (area < 0.0015 || regionWidth < width * 0.025 || regionHeight < height * 0.025) continue;
+    if (scaledLines.some(line =>
+      left <= line.x1 && right >= line.x0 && top <= line.y1 && bottom >= line.y0
+    )) continue;
+
+    regions.push({
+      x: left / width,
+      y: top / height,
+      width: regionWidth / width,
+      height: regionHeight / height,
+      area,
+      gradient: horizontalGradient > verticalGradient
+        ? {
+          direction: "to right",
+          from: colorHex(...cellColors[minY * gridWidth + minX]),
+          to: colorHex(...cellColors[minY * gridWidth + maxX])
+        }
+        : verticalGradient
+          ? {
+            direction: "to bottom",
+            from: colorHex(...cellColors[minY * gridWidth + minX]),
+            to: colorHex(...cellColors[maxY * gridWidth + minX])
+          }
+          : undefined
+    });
+  }
+
+  return regions
+    .sort((first, second) => second.area - first.area)
+    .slice(0, 24)
+    .sort((first, second) => first.y - second.y || first.x - second.x);
+}
+
+export function analyzeImagePixels(imageData, sourceWidth, sourceHeight, lines = []) {
+  const { data, width, height } = imageData;
+  if (!data || !width || !height) throw new Error("Canvas piksel verisi okunamadı.");
+  const background = findEdgeBackground(data, width, height);
+  const textStyles = new Map();
+  for (const line of lines) {
+    if (!line.bbox) continue;
+    textStyles.set(line, estimateTextStyle(data, width, height, line, sourceWidth, sourceHeight));
+  }
+  const scaledLines = lines.map(line => ({ ...line, sourceWidth, sourceHeight }));
+  return {
+    background: colorHex(...background),
+    regions: detectColorRegions(data, width, height, background),
+    visualRegions: detectVisualRegions(data, width, height, scaledLines),
+    textStyles
+  };
+}
+
+export function sliceImageRegions(source, regions, maxDataUrlLength = 2_500_000) {
+  if (!source?.width || !source?.height || typeof document === "undefined") {
+    throw new Error("Görsel kırpmak için geçerli bir tarayıcı canvas kaynağı gerekli.");
+  }
+  const slices = [];
+  let omitted = 0;
+  let totalLength = 0;
+  for (const region of regions) {
+    const x = bounded(Math.floor(region.x * source.width), source.width - 1);
+    const y = bounded(Math.floor(region.y * source.height), source.height - 1);
+    const sourceWidth = Math.max(1, Math.min(source.width - x, Math.ceil(region.width * source.width)));
+    const sourceHeight = Math.max(1, Math.min(source.height - y, Math.ceil(region.height * source.height)));
+    const scale = Math.min(1, 1600 / Math.max(sourceWidth, sourceHeight));
+    const width = Math.max(1, Math.round(sourceWidth * scale));
+    const height = Math.max(1, Math.round(sourceHeight * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Görsel kırpımı için Canvas 2D kullanılamıyor.");
+    context.drawImage(source, x, y, sourceWidth, sourceHeight, 0, 0, width, height);
+    const src = canvas.toDataURL("image/png");
+    if (totalLength + src.length > maxDataUrlLength) {
+      omitted++;
+      continue;
+    }
+    totalLength += src.length;
+    slices.push({
+      x: x / source.width,
+      y: y / source.height,
+      width: sourceWidth / source.width,
+      height: sourceHeight / source.height,
+      src
+    });
+  }
+  return { slices, omitted };
+}
+
+export function maskOcrTextForVector(imageData, lines, textStyles, sourceWidth, sourceHeight) {
+  const { width, height } = imageData;
+  const data = new Uint8ClampedArray(imageData.data);
+  for (const line of lines) {
+    const style = textStyles.get(line);
+    const match = style?.color?.match(/^#([0-9a-f]{6})$/i);
+    if (!line.bbox || !match) continue;
+    const foreground = [
+      Number.parseInt(match[1].slice(0, 2), 16),
+      Number.parseInt(match[1].slice(2, 4), 16),
+      Number.parseInt(match[1].slice(4, 6), 16)
+    ];
+    const x0 = bounded(Math.floor(line.bbox.x0 * width / sourceWidth), width);
+    const y0 = bounded(Math.floor(line.bbox.y0 * height / sourceHeight), height);
+    const x1 = bounded(Math.ceil(line.bbox.x1 * width / sourceWidth), width);
+    const y1 = bounded(Math.ceil(line.bbox.y1 * height / sourceHeight), height);
+
+    for (let y = y0; y < y1; y++) {
+      for (let x = x0; x < x1; x++) {
+        const offset = (y * width + x) * 4;
+        const pixel = [data[offset], data[offset + 1], data[offset + 2]];
+        if (colorDistance(pixel, foreground) > 72) continue;
+        data[offset] = 0;
+        data[offset + 1] = 0;
+        data[offset + 2] = 0;
+        data[offset + 3] = 0;
+      }
+    }
+  }
+  return { width, height, data };
+}
+
+export function traceImageSvg(imageTracer, imageData) {
+  if (typeof imageTracer?.imagedataToSVG !== "function" ||
+    typeof imageTracer.samplepalette2 !== "function") {
+    throw new Error("ImageTracerJS ImageData API kullanılamıyor.");
+  }
+  const palette = imageTracer.samplepalette2(15, imageData)
+    .filter(color => color.a > 0);
+  palette.push({ r: 0, g: 0, b: 0, a: 0 });
+  const svg = imageTracer.imagedataToSVG(imageData, {
+    viewbox: true,
+    desc: false,
+    rightangleenhance: true,
+    numberofcolors: 16,
+    colorsampling: 0,
+    colorquantcycles: 1,
+    mincolorratio: 0,
+    pathomit: 6,
+    roundcoords: 1,
+    scale: 1,
+    strokewidth: 0,
+    pal: palette
+  });
+  if (typeof svg !== "string" || !svg.startsWith("<svg ") || !svg.endsWith("</svg>")) {
+    throw new Error("ImageTracerJS geçerli bir SVG üretemedi.");
+  }
+  return svg;
+}
+
+export function buildImageHtml(lines, width, height, analysis = {}) {
+  const imageWidth = Math.max(1, Number(width) || 1);
+  const imageHeight = Math.max(1, Number(height) || 1);
+  const vectorLayer = analysis.vectorSvg
+    ? `<div class="vector-art" aria-hidden="true">${analysis.vectorSvg}</div>`
+    : "";
+  const regions = (analysis.regions || []).map(region =>
+    `<div class="color-region" aria-hidden="true" style="--x:${region.x * 100}%;--y:${region.y * 100}%;--w:${region.width * 100}%;--h:${region.height * 100}%;--region-color:${region.color};--radius:${region.radius * 100}cqw;--region-shadow:${region.shadow || "none"}"></div>`
+  );
+  const visualSlices = (analysis.visualSlices || []).map(slice =>
+    `<img class="visual-slice" alt="" draggable="false" src="${escapeHtml(slice.src)}" style="--x:${slice.x * 100}%;--y:${slice.y * 100}%;--w:${slice.width * 100}%;--h:${slice.height * 100}%">`
+  );
+  const gradientRegions = (analysis.visualRegions || [])
+    .filter(region => region.gradient)
+    .map(region =>
+      `<div class="color-region detected-gradient" aria-hidden="true" style="--x:${region.x * 100}%;--y:${region.y * 100}%;--w:${region.width * 100}%;--h:${region.height * 100}%;--radius:0px;--region-gradient:linear-gradient(${region.gradient.direction},${region.gradient.from},${region.gradient.to})"></div>`
+    );
+  const textBlocks = lines
+    .filter(line => typeof line.text === "string" && line.text.trim() && line.bbox)
+    .map(line => {
+      const x = bounded(line.bbox.x0, imageWidth);
+      const y = bounded(line.bbox.y0, imageHeight);
+      const blockWidth = Math.max(0, bounded(line.bbox.x1, imageWidth) - x);
+      const blockHeight = Math.max(0, bounded(line.bbox.y1, imageHeight) - y);
+      const fontSize = (blockHeight / imageWidth) * 100 * 0.78;
+      const textStyle = analysis.textStyles?.get(line) || { color: "#172033", bold: false };
+      return `<span class="text-block" style="--x:${(x / imageWidth) * 100}%;--y:${(y / imageHeight) * 100}%;--w:${(blockWidth / imageWidth) * 100}%;--h:${(blockHeight / imageHeight) * 100}%;--font-size:${fontSize}cqw;--text-color:${textStyle.color};--font-weight:${textStyle.bold ? 700 : 400}">${escapeHtml(line.text.trim())}</span>`;
+    });
+
+  return `<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Görselden oluşturulan arayüz</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { min-height: 100vh; margin: 0; padding: 24px; background: ${analysis.background || "#e9edf3"}; color: #172033; font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif; }
+    .page { display: grid; min-height: calc(100vh - 48px); place-items: center; }
+    .canvas { position: relative; container-type: inline-size; width: min(100%, 1100px); aspect-ratio: ${imageWidth} / ${imageHeight}; overflow: hidden; background: ${analysis.background || "#fff"}; }
+    .vector-art { position: absolute; z-index: 1; inset: 0; overflow: hidden; pointer-events: none; }
+    .vector-art svg { display: block; width: 100%; height: 100%; }
+    .color-region { position: absolute; z-index: 1; left: var(--x); top: var(--y); width: var(--w); height: var(--h); border-radius: var(--radius); background: var(--region-gradient, var(--region-color)); box-shadow: var(--region-shadow, none); }
+    .visual-slice { position: absolute; z-index: 2; left: var(--x); top: var(--y); width: var(--w); height: var(--h); object-fit: fill; }
+    .text-block { position: absolute; z-index: 3; left: var(--x); top: var(--y); width: max(var(--w), 1%); min-height: var(--h); display: flex; align-items: center; overflow: hidden; color: var(--text-color); font-size: clamp(4px, var(--font-size), 96px); font-weight: var(--font-weight); line-height: 1.15; white-space: nowrap; }
+    @media (max-width: 600px) { body { padding: 12px; } .page { min-height: calc(100vh - 24px); } }
+  </style>
+</head>
+<body>
+  <main class="page">
+    <section class="canvas" aria-label="Canvas piksel analizi ve OCR ile oluşturulan arayüz">
+      ${vectorLayer}
+      ${regions.join("\n      ")}
+      ${gradientRegions.join("\n      ")}
+      ${visualSlices.join("\n      ")}
+      ${textBlocks.join("\n      ")}
+    </section>
+  </main>
+</body>
+</html>
+`;
+}

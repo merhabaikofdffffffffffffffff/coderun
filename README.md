@@ -89,6 +89,16 @@ file. If Vitest is not already a project dependency, CodeRun installs it into
 the WebContainer without adding it to `package.json`. Tests execute project
 code, so run them only for ZIPs you trust.
 
+Use **Resim Yükle** to analyze image pixels in a browser canvas and run
+Tesseract.js OCR, then create a single `index.html` with embedded CSS, sampled
+background and region colors, positioned text blocks, and PNG crops for
+high-detail non-text areas. ImageTracerJS is dynamically loaded to add a
+vectorized artwork layer behind those editable layers, with OCR text pixels
+masked from the trace. Tesseract.js is loaded on demand; the first OCR request
+also downloads Turkish and English recognition data. The result is a
+browser-side visual approximation; arbitrary screenshots cannot be converted
+to perfectly equivalent editable HTML by OCR and pixel heuristics alone.
+
 Codicons are from Microsoft Visual Studio Code and are licensed under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 

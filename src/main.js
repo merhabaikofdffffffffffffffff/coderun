@@ -8,6 +8,13 @@ import MarkdownIt from "markdown-it";
 import DOMPurify from "dompurify";
 import CodeEditor from "./code-editor.jsx";
 import { formatCode } from "./formatting.js";
+import {
+  analyzeImagePixels,
+  buildImageHtml,
+  maskOcrTextForVector,
+  sliceImageRegions,
+  traceImageSvg
+} from "./image-to-html.js";
 import { resolveProjectPath } from "./project-preview.js";
 import "@vscode/codicons/dist/codicon.css";
 import "@xterm/xterm/css/xterm.css";
@@ -223,7 +230,9 @@ const el = {
   environmentRows: document.querySelector("#environmentRows"),
   environmentStatus: document.querySelector("#environmentStatus"),
   webcontainerButton: document.querySelector("#startWebContainerButton"),
-  vitestButton: document.querySelector("#runVitestButton")
+  vitestButton: document.querySelector("#runVitestButton"),
+  imageToHtmlButton: document.querySelector("#imageToHtmlButton"),
+  imageToHtmlInput: document.querySelector("#imageToHtmlInput")
 };
 
 const editorRoot = createRoot(el.monacoMount);
@@ -1371,6 +1380,90 @@ function setPreviewDocument(content) {
   el.previewFrame.srcdoc = content;
 }
 
+async function generateHtmlFromImage(image) {
+  showTerminal();
+  clearTerminal();
+  el.imageToHtmlButton.disabled = true;
+  el.imageToHtmlButton.setAttribute("aria-busy", "true");
+  let worker;
+  let bitmap;
+  try {
+    if (!image.type.startsWith("image/")) {
+      throw new Error("Lütfen bir görsel dosyası seç.");
+    }
+    if (image.size > 20 * 1024 * 1024) {
+      throw new Error("Görsel dosyası 20 MB sınırını aşıyor.");
+    }
+    writeTerminal(`OCR başlatılıyor: ${image.name}`);
+
+    bitmap = await createImageBitmap(image);
+    const { width, height } = bitmap;
+    const scale = Math.min(1, 720 / Math.max(width, height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
+    const context = canvas.getContext("2d", { willReadFrequently: true });
+    if (!context) throw new Error("Görsel analizi için Canvas 2D kullanılamıyor.");
+    context.fillStyle = "#ffffff";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    const imagePixels = context.getImageData(0, 0, canvas.width, canvas.height);
+
+    const { createWorker } = await import("tesseract.js");
+    let lastStatus = "";
+    worker = await createWorker(["tur", "eng"], 1, {
+      logger: ({ status }) => {
+        if (status && status !== lastStatus) {
+          lastStatus = status;
+          writeTerminal(`OCR: ${status}`);
+        }
+      }
+    });
+    const { data } = await worker.recognize(image, {}, { blocks: true });
+    const lines = (data.blocks || []).flatMap(block =>
+      (block.paragraphs || []).flatMap(paragraph => paragraph.lines || [])
+    );
+    if (!lines.some(line => line.text?.trim())) {
+      throw new Error("Görselde okunabilir metin bulunamadı.");
+    }
+
+    const imageAnalysis = analyzeImagePixels(imagePixels, width, height, lines);
+    writeTerminal("Grafik katmanı vektörleştiriliyor...");
+    const imageTracerModule = await import("imagetracerjs");
+    const imageTracer = imageTracerModule.default ?? imageTracerModule;
+    const vectorInput = maskOcrTextForVector(imagePixels, lines, imageAnalysis.textStyles, width, height);
+    const vectorSvg = traceImageSvg(imageTracer, vectorInput);
+    const vectorOmitted = vectorSvg.length > 1_500_000;
+    if (!vectorOmitted) imageAnalysis.vectorSvg = vectorSvg;
+    const { slices, omitted } = sliceImageRegions(bitmap, imageAnalysis.visualRegions);
+    imageAnalysis.visualSlices = slices;
+    const file = {
+      name: "index.html",
+      language: "HTML",
+      content: buildImageHtml(lines, width, height, imageAnalysis)
+    };
+    addFilesToWorkspace([file]);
+    openFile(file.name);
+    setPreviewDocument(buildPreview());
+    writeTerminal(`Görselden ${lines.filter(line => line.text?.trim()).length} metin bloğu çıkarıldı; index.html önizlemede açıldı.`);
+    if (omitted) writeTerminal(`${omitted} görsel detayı HTML boyut sınırı nedeniyle kırpım olarak eklenmedi.`);
+    if (vectorOmitted) writeTerminal("SVG katmanı HTML boyut sınırı nedeniyle eklenmedi; diğer analiz katmanları korundu.");
+  } catch (error) {
+    writeTerminal(`Görselden HTML üretilemedi: ${error.message}`);
+  } finally {
+    bitmap?.close();
+    if (worker) {
+      try {
+        await worker.terminate();
+      } catch (error) {
+        writeTerminal(`OCR worker kapatılamadı: ${error.message}`);
+      }
+    }
+    el.imageToHtmlButton.disabled = false;
+    el.imageToHtmlButton.removeAttribute("aria-busy");
+  }
+}
+
 function showPreviewLoading() {
   showPreviewStatus("Kodlar çalıştırılıyor, lütfen bekleyiniz...");
   previewStartupTimer = window.setTimeout(() => {
@@ -1721,6 +1814,12 @@ document.querySelector("#terminalClose").addEventListener("click", () => {
 
 document.querySelector("#openFilesButton").addEventListener("click", () => document.querySelector("#fileInput").click());
 document.querySelector("#openZipButton").addEventListener("click", () => document.querySelector("#zipInput").click());
+el.imageToHtmlButton.addEventListener("click", () => el.imageToHtmlInput.click());
+el.imageToHtmlInput.addEventListener("change", async event => {
+  const image = event.target.files?.[0];
+  if (image) await generateHtmlFromImage(image);
+  event.target.value = "";
+});
 
 const dropOverlay = document.createElement("div");
 dropOverlay.className = "drop-overlay";
