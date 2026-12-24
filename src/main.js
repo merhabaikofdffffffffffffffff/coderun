@@ -257,6 +257,7 @@ const collapsedArchives = new Set();
 let activeArchiveRoot = "";
 let selectedRunMode = "";
 let previewStartupTimer;
+let zipProjectStarting = false;
 
 function writeTerminal(text, newline = true) {
   const safeText = String(text)
@@ -313,6 +314,8 @@ async function getWebContainer() {
       webcontainerInstance.on("error", error => writeTerminal(`WebContainer hatası: ${error.message}`));
       webcontainerInstance.on("server-ready", (port, url) => {
         window.clearTimeout(previewStartupTimer);
+        zipProjectStarting = false;
+        el.previewFrame.removeAttribute("srcdoc");
         el.previewFrame.src = url;
         writeTerminal(`Node önizleme sunucusu hazır · port ${port}`);
       });
@@ -1358,15 +1361,20 @@ function buildPreview() {
 
 function showPreviewStatus(message, detail = "BY: CodeRun") {
   window.clearTimeout(previewStartupTimer);
-  el.previewFrame.removeAttribute("src");
-  el.previewFrame.srcdoc = `<!doctype html><html lang="tr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>
+  setPreviewDocument(`<!doctype html><html lang="tr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>
     *{box-sizing:border-box}html,body{width:100%;height:100%;margin:0}body{display:grid;place-items:center;background:#090a0c;color:#eef0f3;font:14px Inter,system-ui,sans-serif}.status{text-align:center;padding:24px}.spinner{width:32px;height:32px;margin:0 auto 22px;border:3px solid #30343b;border-top-color:#a7ef45;border-radius:50%;animation:spin .8s linear infinite}h1{margin:0 0 12px;font-size:clamp(16px,3vw,22px);font-weight:650}p{margin:0;color:#a7ef45;font-size:12px;letter-spacing:.5px}@keyframes spin{to{transform:rotate(360deg)}}
-  </style><main class="status"><div class="spinner" aria-hidden="true"></div><h1>${escapeHtml(message)}</h1><p>${escapeHtml(detail)}</p></main></html>`;
+  </style><main class="status"><div class="spinner" aria-hidden="true"></div><h1>${escapeHtml(message)}</h1><p>${escapeHtml(detail)}</p></main></html>`);
+}
+
+function setPreviewDocument(content) {
+  el.previewFrame.removeAttribute("src");
+  el.previewFrame.srcdoc = content;
 }
 
 function showPreviewLoading() {
   showPreviewStatus("Kodlar çalıştırılıyor, lütfen bekleyiniz...");
   previewStartupTimer = window.setTimeout(() => {
+    zipProjectStarting = false;
     showPreviewStatus("Uygulama henüz başlamadı", "Terminal çıktısını kontrol edin · BY: CodeRun");
   }, 90_000);
 }
@@ -1493,7 +1501,7 @@ async function runCode(fileOnly = false) {
     window.clearTimeout(previewStartupTimer);
     clearTerminal();
     writeRiskWarnings(file.content);
-    el.previewFrame.srcdoc = buildPreview();
+    setPreviewDocument(buildPreview());
     writeTerminal(`coderun$ ${language} önizlemesi yenilendi.`);
   }
 }
@@ -1540,18 +1548,28 @@ async function runZipProject() {
       writeTerminal("package.json içinde start/dev komutu veya çalıştırılabilir main dosyası bulunamadı.");
       return;
     }
+    if (zipProjectStarting) return;
+    zipProjectStarting = true;
     showTerminal();
     showPreviewLoading();
     await startWebContainerShell();
     if (!webcontainerInputWriter) {
+      zipProjectStarting = false;
       window.clearTimeout(previewStartupTimer);
       showPreviewStatus("Node.js terminali başlatılamadı", "Terminal çıktısını kontrol edin · BY: CodeRun");
       writeTerminal("Node.js terminali başlatılamadığı için ZIP projesi çalıştırılamadı.");
       return;
     }
-    await flushWebContainerFileSync();
-    writeTerminal(`ZIP projesi başlatılıyor: ${packageFile.archiveLabel}`);
-    await webcontainerInputWriter.write(`cd ${shellQuote(packageRoot)} && npm install && ${command}\r`);
+    try {
+      await flushWebContainerFileSync();
+      writeTerminal(`ZIP projesi başlatılıyor: ${packageFile.archiveLabel}`);
+      await webcontainerInputWriter.write(`cd ${shellQuote(packageRoot)} && npm install && ${command}\r`);
+    } catch (error) {
+      zipProjectStarting = false;
+      window.clearTimeout(previewStartupTimer);
+      showPreviewStatus("ZIP projesi başlatılamadı", "Terminal çıktısını kontrol edin · BY: CodeRun");
+      writeTerminal(`ZIP projesi başlatılamadı: ${error.message}`);
+    }
     return;
   }
 
@@ -1645,9 +1663,19 @@ async function runVitestTests() {
 
 document.querySelector("#runButton").addEventListener("click", runCode);
 el.vitestButton.addEventListener("click", runVitestTests);
-document.querySelector("#refreshPreview").addEventListener("click", () => {
+document.querySelector("#refreshPreview").addEventListener("click", async () => {
+  const activeFile = getFile(state.activeFile);
+  if (activeFile?.projectArchive || (selectedRunMode === "zip" && activeArchiveRoot)) {
+    if (zipProjectStarting) return;
+    if (el.previewFrame.hasAttribute("src") && !el.previewFrame.hasAttribute("srcdoc")) {
+      el.previewFrame.src = el.previewFrame.src;
+      return;
+    }
+    await runZipProject();
+    return;
+  }
   window.clearTimeout(previewStartupTimer);
-  el.previewFrame.srcdoc = buildPreview();
+  setPreviewDocument(buildPreview());
 });
 let previewEscapeFromFrame = false;
 
@@ -2061,7 +2089,7 @@ document.querySelector("#newFileButton").addEventListener("click", () => {
 extensionManager = initExtensions({
   files: () => state.files,
   language: () => getFile(state.activeFile)?.language,
-  refresh: () => { el.previewFrame.srcdoc = buildPreview(); },
+  refresh: () => { setPreviewDocument(buildPreview()); },
   log: text => { showTerminal(); clearTerminal(); writeTerminal(text); },
   setTheme: theme => {
     editorTheme = theme;
@@ -2099,4 +2127,4 @@ if (initialFile) {
   renderTabs();
   renderEditor();
 }
-el.previewFrame.srcdoc = buildPreview();
+setPreviewDocument(buildPreview());
