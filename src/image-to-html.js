@@ -22,6 +22,16 @@ function colorHex(red, green, blue) {
   ).join("")}`;
 }
 
+function parseHexColor(value) {
+  const match = value?.match(/^#([0-9a-f]{6})$/i);
+  if (!match) return null;
+  return [
+    Number.parseInt(match[1].slice(0, 2), 16),
+    Number.parseInt(match[1].slice(2, 4), 16),
+    Number.parseInt(match[1].slice(4, 6), 16)
+  ];
+}
+
 function colorDistance(first, second) {
   return Math.hypot(first[0] - second[0], first[1] - second[1], first[2] - second[2]);
 }
@@ -195,6 +205,7 @@ function estimateTextStyle(data, width, height, line, sourceWidth, sourceHeight)
 
   return {
     color: colorHex(...inkColor),
+    background: colorHex(...localBackground),
     bold: inkDensity > 0.22
   };
 }
@@ -490,7 +501,7 @@ function detectVisualRegions(data, width, height, lines) {
     .sort((first, second) => first.y - second.y || first.x - second.x);
 }
 
-export function analyzeImagePixels(imageData, sourceWidth, sourceHeight, lines = []) {
+export function analyzeImagePixels(imageData, sourceWidth, sourceHeight, lines = [], options = {}) {
   const { data, width, height } = imageData;
   if (!data || !width || !height) throw new Error("Canvas piksel verisi okunamadı.");
   const background = findEdgeBackground(data, width, height);
@@ -502,10 +513,19 @@ export function analyzeImagePixels(imageData, sourceWidth, sourceHeight, lines =
   const scaledLines = lines.map(line => ({ ...line, sourceWidth, sourceHeight }));
   return {
     background: colorHex(...background),
-    regions: detectColorRegions(data, width, height, background),
-    visualRegions: detectVisualRegions(data, width, height, scaledLines),
+    regions: options.vectorArtwork ? [] : detectColorRegions(data, width, height, background),
+    visualRegions: options.vectorArtwork ? [] : detectVisualRegions(data, width, height, scaledLines),
     textStyles
   };
+}
+
+export function filterReliableOcrLines(lines) {
+  return lines.filter(line => {
+    const text = line.text?.trim();
+    if (!text || !Number.isFinite(line.confidence) || line.confidence < 85) return false;
+    const characters = Array.from(text);
+    return characters.length !== 1 || !/[\p{L}\p{N}]/u.test(characters[0]);
+  });
 }
 
 export function sliceImageRegions(source, regions, maxDataUrlLength = 2_500_000) {
@@ -551,13 +571,9 @@ export function maskOcrTextForVector(imageData, lines, textStyles, sourceWidth, 
   const data = new Uint8ClampedArray(imageData.data);
   for (const line of lines) {
     const style = textStyles.get(line);
-    const match = style?.color?.match(/^#([0-9a-f]{6})$/i);
-    if (!line.bbox || !match) continue;
-    const foreground = [
-      Number.parseInt(match[1].slice(0, 2), 16),
-      Number.parseInt(match[1].slice(2, 4), 16),
-      Number.parseInt(match[1].slice(4, 6), 16)
-    ];
+    const foreground = parseHexColor(style?.color);
+    const background = parseHexColor(style?.background);
+    if (!line.bbox || !foreground || !background) continue;
     const x0 = bounded(Math.floor(line.bbox.x0 * width / sourceWidth), width);
     const y0 = bounded(Math.floor(line.bbox.y0 * height / sourceHeight), height);
     const x1 = bounded(Math.ceil(line.bbox.x1 * width / sourceWidth), width);
@@ -568,10 +584,10 @@ export function maskOcrTextForVector(imageData, lines, textStyles, sourceWidth, 
         const offset = (y * width + x) * 4;
         const pixel = [data[offset], data[offset + 1], data[offset + 2]];
         if (colorDistance(pixel, foreground) > 72) continue;
-        data[offset] = 0;
-        data[offset + 1] = 0;
-        data[offset + 2] = 0;
-        data[offset + 3] = 0;
+        data[offset] = background[0];
+        data[offset + 1] = background[1];
+        data[offset + 2] = background[2];
+        data[offset + 3] = 255;
       }
     }
   }
@@ -583,18 +599,20 @@ export function traceImageSvg(imageTracer, imageData) {
     typeof imageTracer.samplepalette2 !== "function") {
     throw new Error("ImageTracerJS ImageData API kullanılamıyor.");
   }
-  const palette = imageTracer.samplepalette2(15, imageData)
+  const palette = imageTracer.samplepalette2(31, imageData)
     .filter(color => color.a > 0);
   palette.push({ r: 0, g: 0, b: 0, a: 0 });
   const svg = imageTracer.imagedataToSVG(imageData, {
     viewbox: true,
     desc: false,
-    rightangleenhance: true,
-    numberofcolors: 16,
+    rightangleenhance: false,
+    numberofcolors: 32,
     colorsampling: 0,
     colorquantcycles: 1,
     mincolorratio: 0,
-    pathomit: 6,
+    pathomit: 2,
+    ltres: 0.6,
+    qtres: 0.6,
     roundcoords: 1,
     scale: 1,
     strokewidth: 0,
@@ -609,21 +627,24 @@ export function traceImageSvg(imageTracer, imageData) {
 export function buildImageHtml(lines, width, height, analysis = {}) {
   const imageWidth = Math.max(1, Number(width) || 1);
   const imageHeight = Math.max(1, Number(height) || 1);
+  const useVectorArtwork = Boolean(analysis.useVectorArtwork || analysis.vectorSvg);
   const vectorLayer = analysis.vectorSvg
     ? `<div class="vector-art" aria-hidden="true">${analysis.vectorSvg}</div>`
-    : "";
-  const regions = (analysis.regions || []).map(region =>
+    : analysis.artworkFallback
+      ? `<img class="artwork-fallback" aria-hidden="true" alt="" draggable="false" src="${escapeHtml(analysis.artworkFallback)}">`
+      : "";
+  const regions = (useVectorArtwork ? [] : analysis.regions || []).map(region =>
     `<div class="color-region" aria-hidden="true" style="--x:${region.x * 100}%;--y:${region.y * 100}%;--w:${region.width * 100}%;--h:${region.height * 100}%;--region-color:${region.color};--radius:${region.radius * 100}cqw;--region-shadow:${region.shadow || "none"}"></div>`
   );
-  const visualSlices = (analysis.visualSlices || []).map(slice =>
+  const visualSlices = (useVectorArtwork ? [] : analysis.visualSlices || []).map(slice =>
     `<img class="visual-slice" alt="" draggable="false" src="${escapeHtml(slice.src)}" style="--x:${slice.x * 100}%;--y:${slice.y * 100}%;--w:${slice.width * 100}%;--h:${slice.height * 100}%">`
   );
-  const gradientRegions = (analysis.visualRegions || [])
+  const gradientRegions = (useVectorArtwork ? [] : analysis.visualRegions || [])
     .filter(region => region.gradient)
     .map(region =>
       `<div class="color-region detected-gradient" aria-hidden="true" style="--x:${region.x * 100}%;--y:${region.y * 100}%;--w:${region.width * 100}%;--h:${region.height * 100}%;--radius:0px;--region-gradient:linear-gradient(${region.gradient.direction},${region.gradient.from},${region.gradient.to})"></div>`
     );
-  const textBlocks = lines
+  const textBlocks = (analysis.artworkFallback ? [] : lines)
     .filter(line => typeof line.text === "string" && line.text.trim() && line.bbox)
     .map(line => {
       const x = bounded(line.bbox.x0, imageWidth);
@@ -648,6 +669,7 @@ export function buildImageHtml(lines, width, height, analysis = {}) {
     .canvas { position: relative; container-type: inline-size; width: min(100%, 1100px); aspect-ratio: ${imageWidth} / ${imageHeight}; overflow: hidden; background: ${analysis.background || "#fff"}; }
     .vector-art { position: absolute; z-index: 1; inset: 0; overflow: hidden; pointer-events: none; }
     .vector-art svg { display: block; width: 100%; height: 100%; }
+    .artwork-fallback { position: absolute; z-index: 1; inset: 0; width: 100%; height: 100%; object-fit: fill; pointer-events: none; }
     .color-region { position: absolute; z-index: 1; left: var(--x); top: var(--y); width: var(--w); height: var(--h); border-radius: var(--radius); background: var(--region-gradient, var(--region-color)); box-shadow: var(--region-shadow, none); }
     .visual-slice { position: absolute; z-index: 2; left: var(--x); top: var(--y); width: var(--w); height: var(--h); object-fit: fill; }
     .text-block { position: absolute; z-index: 3; left: var(--x); top: var(--y); width: max(var(--w), 1%); min-height: var(--h); display: flex; align-items: center; overflow: hidden; color: var(--text-color); font-size: clamp(4px, var(--font-size), 96px); font-weight: var(--font-weight); line-height: 1.15; white-space: nowrap; }

@@ -11,8 +11,8 @@ import { formatCode } from "./formatting.js";
 import {
   analyzeImagePixels,
   buildImageHtml,
+  filterReliableOcrLines,
   maskOcrTextForVector,
-  sliceImageRegions,
   traceImageSvg
 } from "./image-to-html.js";
 import { resolveProjectPath } from "./project-preview.js";
@@ -1420,23 +1420,27 @@ async function generateHtmlFromImage(image) {
       }
     });
     const { data } = await worker.recognize(image, {}, { blocks: true });
-    const lines = (data.blocks || []).flatMap(block =>
+    const recognizedLines = (data.blocks || []).flatMap(block =>
       (block.paragraphs || []).flatMap(paragraph => paragraph.lines || [])
     );
-    if (!lines.some(line => line.text?.trim())) {
-      throw new Error("Görselde okunabilir metin bulunamadı.");
-    }
+    const lines = filterReliableOcrLines(recognizedLines);
+    const discardedLines = recognizedLines.length - lines.length;
+    if (discardedLines) writeTerminal(`${discardedLines} düşük güvenli veya tek karakterli OCR sonucu yok sayıldı.`);
+    if (!lines.length) writeTerminal("Güvenilir metin bulunamadı; yalnızca görsel katmanları oluşturuluyor.");
 
-    const imageAnalysis = analyzeImagePixels(imagePixels, width, height, lines);
+    const imageAnalysis = analyzeImagePixels(imagePixels, width, height, lines, { vectorArtwork: true });
+    imageAnalysis.useVectorArtwork = true;
     writeTerminal("Grafik katmanı vektörleştiriliyor...");
     const imageTracerModule = await import("imagetracerjs");
     const imageTracer = imageTracerModule.default ?? imageTracerModule;
     const vectorInput = maskOcrTextForVector(imagePixels, lines, imageAnalysis.textStyles, width, height);
     const vectorSvg = traceImageSvg(imageTracer, vectorInput);
     const vectorOmitted = vectorSvg.length > 1_500_000;
-    if (!vectorOmitted) imageAnalysis.vectorSvg = vectorSvg;
-    const { slices, omitted } = sliceImageRegions(bitmap, imageAnalysis.visualRegions);
-    imageAnalysis.visualSlices = slices;
+    if (vectorOmitted) {
+      imageAnalysis.artworkFallback = canvas.toDataURL("image/png");
+    } else {
+      imageAnalysis.vectorSvg = vectorSvg;
+    }
     const file = {
       name: "index.html",
       language: "HTML",
@@ -1445,9 +1449,8 @@ async function generateHtmlFromImage(image) {
     addFilesToWorkspace([file]);
     openFile(file.name);
     setPreviewDocument(buildPreview());
-    writeTerminal(`Görselden ${lines.filter(line => line.text?.trim()).length} metin bloğu çıkarıldı; index.html önizlemede açıldı.`);
-    if (omitted) writeTerminal(`${omitted} görsel detayı HTML boyut sınırı nedeniyle kırpım olarak eklenmedi.`);
-    if (vectorOmitted) writeTerminal("SVG katmanı HTML boyut sınırı nedeniyle eklenmedi; diğer analiz katmanları korundu.");
+    writeTerminal(`Görselden ${lines.length} güvenilir metin bloğu çıkarıldı; index.html önizlemede açıldı.`);
+    if (vectorOmitted) writeTerminal("SVG boyut sınırını aştı; kareli katmanlar yerine görselin tek parça PNG yedeği kullanıldı.");
   } catch (error) {
     writeTerminal(`Görselden HTML üretilemedi: ${error.message}`);
   } finally {

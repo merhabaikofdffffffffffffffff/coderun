@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   analyzeImagePixels,
   buildImageHtml,
+  filterReliableOcrLines,
   maskOcrTextForVector,
   sliceImageRegions,
   traceImageSvg
@@ -58,6 +59,29 @@ describe("image OCR HTML generation", () => {
     expect(html).toContain("background: #f0f0f0");
     expect(html).toContain("--region-color:#2864c8");
     expect(html).toContain("--text-color:#f0f0f0");
+  });
+
+  it("skips grid-based region analysis when vector artwork is requested", () => {
+    const width = 24;
+    const height = 24;
+    const data = new Uint8ClampedArray(width * height * 4);
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const color = x < 12 ? [20, 80, 160] : [240, 220, 80];
+        data.set([...color, 255], (y * width + x) * 4);
+      }
+    }
+
+    const analysis = analyzeImagePixels(
+      { data, width, height },
+      width,
+      height,
+      [],
+      { vectorArtwork: true }
+    );
+
+    expect(analysis.regions).toEqual([]);
+    expect(analysis.visualRegions).toEqual([]);
   });
 
   it("finds detailed non-text image areas for embedded PNG slicing", () => {
@@ -148,7 +172,22 @@ describe("image OCR HTML generation", () => {
     expect(html).toContain("--region-shadow:0 6px 18px rgba(0, 0, 0,");
   });
 
-  it("makes OCR foreground pixels transparent while preserving the surrounding artwork", () => {
+  it("drops low-confidence and single-character OCR while keeping reliable text", () => {
+    const reliableLine = { text: "Başlık", confidence: 85 };
+    const unreliableLine = { text: "Karışık", confidence: 84 };
+    const falseGlyph = { text: "6", confidence: 99 };
+    const validShortWord = { text: "UI", confidence: 99 };
+
+    expect(filterReliableOcrLines([
+      reliableLine,
+      unreliableLine,
+      falseGlyph,
+      validShortWord,
+      { text: "belirsiz" }
+    ])).toEqual([reliableLine, validShortWord]);
+  });
+
+  it("replaces OCR foreground pixels with the local background for vector tracing", () => {
     const line = { bbox: { x0: 1, y0: 0, x1: 2, y1: 1 } };
     const imageData = {
       width: 3,
@@ -163,17 +202,17 @@ describe("image OCR HTML generation", () => {
     const masked = maskOcrTextForVector(
       imageData,
       [line],
-      new Map([[line, { color: "#141414" }]]),
+      new Map([[line, { color: "#141414", background: "#f0f0f0" }]]),
       3,
       1
     );
 
     expect(masked.data[3]).toBe(255);
-    expect(masked.data[7]).toBe(0);
+    expect([...masked.data.slice(4, 8)]).toEqual([240, 240, 240, 255]);
     expect(masked.data[11]).toBe(255);
   });
 
-  it("embeds a dynamically traced SVG artwork layer behind the existing HTML layers", async () => {
+  it("uses a traced SVG layer instead of coarse grid and crop overlays", async () => {
     const imageTracerModule = await import("imagetracerjs");
     const imageTracer = imageTracerModule.default ?? imageTracerModule;
     const data = new Uint8ClampedArray(8 * 8 * 4);
@@ -186,11 +225,36 @@ describe("image OCR HTML generation", () => {
     const svg = traceImageSvg(imageTracer, { width: 8, height: 8, data });
     const html = buildImageHtml([], 8, 8, {
       vectorSvg: svg,
-      regions: [{ x: 0, y: 0, width: 1, height: 1, color: "#123456" }]
+      regions: [{ x: 0, y: 0, width: 1, height: 1, color: "#123456" }],
+      visualRegions: [{
+        x: 0,
+        y: 0,
+        width: 1,
+        height: 1,
+        gradient: { direction: "to right", from: "#000000", to: "#ffffff" }
+      }],
+      visualSlices: [{ x: 0, y: 0, width: 1, height: 1, src: "data:image/png;base64,AA==" }]
     });
 
     expect(svg).toContain("<path");
     expect(html).toContain('<div class="vector-art" aria-hidden="true">');
-    expect(html.indexOf('class="vector-art"')).toBeLessThan(html.indexOf('class="color-region"'));
+    expect(html).not.toContain('class="color-region"');
+    expect(html).not.toContain('class="visual-slice"');
+  });
+
+  it("uses one full-image fallback rather than grid fragments when SVG is too large", () => {
+    const html = buildImageHtml([
+      { text: "Başlık", bbox: { x0: 0, y0: 0, x1: 5, y1: 2 } }
+    ], 8, 8, {
+      useVectorArtwork: true,
+      artworkFallback: "data:image/png;base64,AA==",
+      regions: [{ x: 0, y: 0, width: 1, height: 1, color: "#123456" }],
+      visualSlices: [{ x: 0, y: 0, width: 1, height: 1, src: "data:image/png;base64,AA==" }]
+    });
+
+    expect(html).toContain('class="artwork-fallback"');
+    expect(html).not.toContain('class="visual-slice"');
+    expect(html).not.toContain('class="color-region"');
+    expect(html).not.toContain('class="text-block"');
   });
 });
