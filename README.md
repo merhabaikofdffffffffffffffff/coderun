@@ -94,12 +94,14 @@ Tesseract.js OCR, then create a single `index.html` with embedded CSS. Images
 up to 320×320 use 8x binary preprocessing and Potrace WASM for smooth,
 single-color icon vectors; tiny foreground specks are removed. Larger images
 retain their original resolution and colors in a PNG base layer, with OCR text
-overlaid as editable HTML. Icon OCR requires 85% confidence; screenshot OCR
-uses 70%. Single-character OCR is ignored in both modes. Tesseract.js and
-Potrace WASM are loaded on demand; the first OCR request also downloads
-Turkish and English recognition data. The result is a browser-side visual
-approximation; arbitrary screenshots cannot be converted to perfectly
-equivalent editable HTML by OCR and pixel heuristics alone.
+overlaid as editable HTML. Recognized word boxes are grouped by their spacing
+and erased with a 4px local-background margin before the overlay is added.
+Icon OCR requires 85% confidence; screenshot OCR uses 70%. Single-character
+and symbol-only results are ignored. Tesseract.js and Potrace WASM are loaded
+on demand; the first OCR request also downloads Turkish and English recognition
+data. The result is a browser-side visual approximation; arbitrary screenshots
+cannot be converted to perfectly equivalent editable HTML by OCR and pixel
+heuristics alone.
 
 Codicons are from Microsoft Visual Studio Code and are licensed under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).

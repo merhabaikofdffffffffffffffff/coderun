@@ -528,8 +528,89 @@ export function filterReliableOcrLines(lines, minimumConfidence = 85) {
     const text = line.text?.trim();
     if (!text || !Number.isFinite(line.confidence) || line.confidence < minimumConfidence) return false;
     const characters = Array.from(text);
-    return characters.length !== 1 || !/[\p{L}\p{N}]/u.test(characters[0]);
+    return characters.length !== 1 &&
+      /[a-zA-ZçğıöşüÇĞİÖŞÜ0-9]{2,}/.test(text);
   });
+}
+
+function joinOcrWords(words) {
+  let text = "";
+  for (const word of words) {
+    const next = word.text.trim();
+    if (!next) continue;
+    const punctuationPrefix = /^[,.;:!?/)\]}]/.test(next);
+    const punctuationSuffix = /[(\[{/]$/.test(text);
+    if (text && !punctuationPrefix && !punctuationSuffix) text += " ";
+    text += next;
+  }
+  return text;
+}
+
+function isOcrWordOrConnector(text) {
+  return /[a-zA-ZçğıöşüÇĞİÖŞÜ0-9]{2,}/.test(text) || /^[/&+-]$/.test(text);
+}
+
+export function filterReliableOcrWords(words, minimumConfidence = 85) {
+  return words
+    .filter(word =>
+      typeof word.text === "string" &&
+      isOcrWordOrConnector(word.text.trim()) &&
+      word.bbox &&
+      Number.isFinite(word.confidence) &&
+      word.confidence >= minimumConfidence
+    );
+}
+
+export function clusterOcrWords(words, minimumConfidence = 85) {
+  const candidates = filterReliableOcrWords(words, minimumConfidence)
+    .sort((first, second) =>
+      ((first.bbox.y0 + first.bbox.y1) / 2) - ((second.bbox.y0 + second.bbox.y1) / 2) ||
+      first.bbox.x0 - second.bbox.x0
+    );
+  const groups = [];
+
+  for (const word of candidates) {
+    const wordHeight = Math.max(1, word.bbox.y1 - word.bbox.y0);
+    const wordCenter = (word.bbox.y0 + word.bbox.y1) / 2;
+    let closestGroup;
+    let closestDistance = Infinity;
+    for (const group of groups) {
+      const groupHeight = Math.max(1, group.bbox.y1 - group.bbox.y0);
+      const groupCenter = (group.bbox.y0 + group.bbox.y1) / 2;
+      const maxHeight = Math.max(wordHeight, groupHeight);
+      const verticalDistance = Math.abs(wordCenter - groupCenter);
+      const horizontalGap = word.bbox.x0 - group.bbox.x1;
+      if (verticalDistance > maxHeight * 0.65 || horizontalGap > maxHeight * 2.5) continue;
+      if (verticalDistance < closestDistance) {
+        closestGroup = group;
+        closestDistance = verticalDistance;
+      }
+    }
+
+    if (!closestGroup) {
+      groups.push({
+        words: [word],
+        bbox: { ...word.bbox }
+      });
+      continue;
+    }
+    closestGroup.words.push(word);
+    closestGroup.bbox.x0 = Math.min(closestGroup.bbox.x0, word.bbox.x0);
+    closestGroup.bbox.y0 = Math.min(closestGroup.bbox.y0, word.bbox.y0);
+    closestGroup.bbox.x1 = Math.max(closestGroup.bbox.x1, word.bbox.x1);
+    closestGroup.bbox.y1 = Math.max(closestGroup.bbox.y1, word.bbox.y1);
+  }
+
+  return groups
+    .map(group => {
+      const orderedWords = group.words.sort((first, second) => first.bbox.x0 - second.bbox.x0);
+      return {
+        text: joinOcrWords(orderedWords),
+        bbox: group.bbox,
+        confidence: orderedWords.reduce((sum, word) => sum + word.confidence, 0) / orderedWords.length
+      };
+    })
+    .filter(group => /[a-zA-ZçğıöşüÇĞİÖŞÜ0-9]{2,}/.test(group.text));
 }
 
 export function sliceImageRegions(source, regions, maxDataUrlLength = 2_500_000) {
@@ -575,19 +656,18 @@ export function maskOcrTextForVector(imageData, lines, textStyles, sourceWidth, 
   const data = new Uint8ClampedArray(imageData.data);
   for (const line of lines) {
     const style = textStyles.get(line);
-    const foreground = parseHexColor(style?.color);
     const background = parseHexColor(style?.background);
-    if (!line.bbox || !foreground || !background) continue;
-    const x0 = bounded(Math.floor(line.bbox.x0 * width / sourceWidth), width);
-    const y0 = bounded(Math.floor(line.bbox.y0 * height / sourceHeight), height);
-    const x1 = bounded(Math.ceil(line.bbox.x1 * width / sourceWidth), width);
-    const y1 = bounded(Math.ceil(line.bbox.y1 * height / sourceHeight), height);
+    if (!line.bbox || !background) continue;
+    const scaleX = width / sourceWidth;
+    const scaleY = height / sourceHeight;
+    const x0 = bounded(Math.floor((line.bbox.x0 - 4) * scaleX), width);
+    const y0 = bounded(Math.floor((line.bbox.y0 - 4) * scaleY), height);
+    const x1 = bounded(Math.ceil((line.bbox.x1 + 4) * scaleX), width);
+    const y1 = bounded(Math.ceil((line.bbox.y1 + 4) * scaleY), height);
 
     for (let y = y0; y < y1; y++) {
       for (let x = x0; x < x1; x++) {
         const offset = (y * width + x) * 4;
-        const pixel = [data[offset], data[offset + 1], data[offset + 2]];
-        if (colorDistance(pixel, foreground) > 72) continue;
         data[offset] = background[0];
         data[offset + 1] = background[1];
         data[offset + 2] = background[2];

@@ -11,6 +11,8 @@ import { formatCode } from "./formatting.js";
 import {
   analyzeImagePixels,
   buildImageHtml,
+  clusterOcrWords,
+  filterReliableOcrWords,
   filterReliableOcrLines,
   isIconImage,
   maskOcrTextForVector,
@@ -1442,18 +1444,31 @@ async function generateHtmlFromImage(image) {
     const recognizedLines = (data.blocks || []).flatMap(block =>
       (block.paragraphs || []).flatMap(paragraph => paragraph.lines || [])
     );
-    const lines = filterReliableOcrLines(recognizedLines, iconMode ? 85 : 70);
-    const discardedLines = recognizedLines.length - lines.length;
-    if (discardedLines) writeTerminal(`${discardedLines} düşük güvenli veya tek karakterli OCR sonucu yok sayıldı.`);
+    const recognizedWords = data.words?.length
+      ? data.words
+      : recognizedLines.flatMap(line => line.words || []);
+    const minimumConfidence = iconMode ? 85 : 70;
+    const lines = recognizedWords.length
+      ? clusterOcrWords(recognizedWords, minimumConfidence)
+      : filterReliableOcrLines(recognizedLines, minimumConfidence);
+    const maskBoxes = recognizedWords.length
+      ? filterReliableOcrWords(recognizedWords, minimumConfidence)
+      : lines;
     if (!lines.length) writeTerminal("Güvenilir metin bulunamadı; yalnızca görsel katmanları oluşturuluyor.");
 
-    const imageAnalysis = analyzeImagePixels(imagePixels, width, height, lines, { vectorArtwork: true });
+    const imageAnalysis = analyzeImagePixels(
+      imagePixels,
+      width,
+      height,
+      [...maskBoxes, ...lines],
+      { vectorArtwork: true }
+    );
     imageAnalysis.useVectorArtwork = true;
     let vectorOmitted = false;
     if (iconMode) {
       writeTerminal("İkon modu: grafik katmanı vektörleştiriliyor...");
       const { potrace } = await loadPotraceWasm();
-      const vectorInput = maskOcrTextForVector(imagePixels, lines, imageAnalysis.textStyles, width, height);
+      const vectorInput = maskOcrTextForVector(imagePixels, maskBoxes, imageAnalysis.textStyles, width, height);
       const potraceCanvas = preparePotraceCanvas(vectorInput);
       const vectorSvg = await traceImageSvg(potrace, potraceCanvas);
       vectorOmitted = vectorSvg.length > 1_500_000;
@@ -1464,7 +1479,7 @@ async function generateHtmlFromImage(image) {
       }
     } else {
       writeTerminal("Ekran görüntüsü modu: renkli arka plan ve metin katmanları korunuyor...");
-      const imageWithoutText = maskOcrTextForVector(imagePixels, lines, imageAnalysis.textStyles, width, height);
+      const imageWithoutText = maskOcrTextForVector(imagePixels, maskBoxes, imageAnalysis.textStyles, width, height);
       const output = context.createImageData(canvas.width, canvas.height);
       output.data.set(imageWithoutText.data);
       context.putImageData(output, 0, 0);

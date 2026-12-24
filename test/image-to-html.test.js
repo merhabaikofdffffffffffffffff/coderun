@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   analyzeImagePixels,
   buildImageHtml,
+  clusterOcrWords,
+  filterReliableOcrWords,
   filterReliableOcrLines,
   isIconImage,
   maskOcrTextForVector,
@@ -200,6 +202,27 @@ describe("image OCR HTML generation", () => {
     ], 70).map(line => line.text)).toEqual(["Arama"]);
   });
 
+  it("clusters nearby OCR words without joining distant card headings", () => {
+    const words = [
+      { text: "Ads", confidence: 92, bbox: { x0: 100, y0: 10, x1: 130, y1: 30 } },
+      { text: "/", confidence: 92, bbox: { x0: 132, y0: 10, x1: 134, y1: 30 } },
+      { text: "Trackers", confidence: 92, bbox: { x0: 136, y0: 10, x1: 210, y1: 30 } },
+      { text: "Malware", confidence: 96, bbox: { x0: 330, y0: 10, x1: 410, y1: 30 } },
+      { text: "Scam", confidence: 96, bbox: { x0: 600, y0: 10, x1: 660, y1: 30 } },
+      { text: "★", confidence: 99, bbox: { x0: 700, y0: 10, x1: 710, y1: 30 } }
+    ];
+
+    expect(clusterOcrWords(words, 70).map(group => ({
+      text: group.text,
+      x: group.bbox.x0
+    }))).toEqual([
+      { text: "Ads/Trackers", x: 100 },
+      { text: "Malware", x: 330 },
+      { text: "Scam", x: 600 }
+    ]);
+    expect(filterReliableOcrWords(words).some(word => word.text === "★")).toBe(false);
+  });
+
   it("replaces OCR foreground pixels with the local background for vector tracing", () => {
     const line = { bbox: { x0: 1, y0: 0, x1: 2, y1: 1 } };
     const imageData = {
@@ -223,6 +246,30 @@ describe("image OCR HTML generation", () => {
     expect(masked.data[3]).toBe(255);
     expect([...masked.data.slice(4, 8)]).toEqual([240, 240, 240, 255]);
     expect(masked.data[11]).toBe(255);
+  });
+
+  it("erases the whole padded OCR word box with its local background color", () => {
+    const width = 20;
+    const height = 20;
+    const data = new Uint8ClampedArray(width * height * 4);
+    for (let offset = 0; offset < data.length; offset += 4) {
+      data.set([17, 17, 17, 255], offset);
+    }
+    const word = { bbox: { x0: 8, y0: 8, x1: 10, y1: 10 } };
+    const masked = maskOcrTextForVector(
+      { width, height, data },
+      [word],
+      new Map([[word, { background: "#eeeeee" }]]),
+      width,
+      height
+    );
+
+    expect([...masked.data.slice((4 * width + 4) * 4, (4 * width + 4) * 4 + 4)])
+      .toEqual([238, 238, 238, 255]);
+    expect([...masked.data.slice((13 * width + 13) * 4, (13 * width + 13) * 4 + 4)])
+      .toEqual([238, 238, 238, 255]);
+    expect([...masked.data.slice((14 * width + 14) * 4, (14 * width + 14) * 4 + 4)])
+      .toEqual([17, 17, 17, 255]);
   });
 
   it("snaps near-background and antialiased dark pixels to dominant colors", () => {
