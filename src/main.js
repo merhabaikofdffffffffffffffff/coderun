@@ -15,6 +15,7 @@ import "@xterm/xterm/css/xterm.css";
 import "./styles.css";
 import { initExtensions } from "./extensions.js";
 import { detectLanguage } from "./language-detection.js";
+import { initAdvancedTools } from "./advanced-tools.js";
 
 const PISTON_URL = import.meta.env.VITE_PISTON_API_URL || "https://emkc.org/api/v2/piston/execute";
 const VITEST_VERSION = "5.1.2";
@@ -232,6 +233,7 @@ const el = {
 const editorRoot = createRoot(el.monacoMount);
 let monacoEditor;
 let monaco;
+let advancedTools;
 let editorTheme = "vs-dark";
 let editorWordWrap = "off";
 let editorAutoClosing = false;
@@ -546,6 +548,7 @@ function renderEditor() {
     onMount: (editor, monacoApi) => {
         monacoEditor = editor;
         monaco = monacoApi;
+      advancedTools?.setModel(editor.getModel());
       const themeName = editorTheme === "light"
         ? "vs"
         : editorTheme === "dracula" || editorTheme === "monokai"
@@ -1783,7 +1786,7 @@ document.querySelector("#imageToHtmlButton").addEventListener("click", () => {
 
 document.querySelector("#terminalClose").addEventListener("click", () => {
   el.terminal.style.display = "none";
-  document.querySelector(".editor-pane").style.gridTemplateRows = "44px minmax(200px, 1fr) 0";
+  document.querySelector(".editor-pane").style.gridTemplateRows = "44px 36px minmax(200px, 1fr) 0";
 });
 
 document.querySelector("#openFilesButton").addEventListener("click", () => document.querySelector("#fileInput").click());
@@ -2201,3 +2204,40 @@ if (initialFile) {
   renderEditor();
 }
 setPreviewDocument(buildPreview());
+
+
+advancedTools = initAdvancedTools({
+  getEditor: () => monacoEditor,
+  getMonaco: () => monaco,
+  getFiles: () => state.files,
+  getActiveFile: () => getFile(state.activeFile),
+  onTerminal: message => { showTerminal(); writeTerminal(message); },
+  refreshPreview: () => setPreviewDocument(buildPreview()),
+  onOpenFile: openFile,
+  startTerminal: async term => {
+    const instance = await getWebContainer();
+    if (!webcontainerWorkspaceMounted) {
+      await instance.mount(createWebContainerFileTree());
+      webcontainerWorkspaceMounted = true;
+      watchWebContainerWorkspace(instance);
+    }
+    const process = await instance.spawn("jsh", {
+      terminal: { cols: term.cols, rows: term.rows },
+      env: { ...runtimeEnvironment }
+    });
+    const writer = process.input.getWriter();
+    const input = term.onData(data => {
+      const send = () => writer.write(data).catch(error => term.writeln("\r\nGirdi hatası: " + error.message));
+      if (/\r|\n/.test(data) && webcontainerPendingFileSyncs.size) flushWebContainerFileSync().then(send);
+      else send();
+    });
+    term.onResize(({ cols, rows }) => process.resize({ cols, rows }));
+    process.output.pipeTo(new WritableStream({ write(data) { term.write(data); } }))
+      .catch(error => term.writeln("\r\nÇıktı hatası: " + error.message));
+    process.exit.then(code => {
+      input.dispose();
+      writer.close().catch(() => {});
+      term.writeln("\r\nTerminal kapandı · çıkış kodu " + code);
+    });
+  }
+});
