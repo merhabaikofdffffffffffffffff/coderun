@@ -1881,6 +1881,7 @@ document.querySelector("#fullscreenPreview").addEventListener("click", () => {
 document.addEventListener("keydown", event => {
   if (event.key === "Escape") {
     if (handlePreviewEscape(el.previewFrame === document.activeElement)) return;
+    closePhotoHtmlModal();
     closeProjectModal();
     closeDeleteConfirmation();
     closeEnvironmentModal();
@@ -1892,6 +1893,40 @@ window.addEventListener("message", event => {
   handlePreviewEscape(true);
 });
 
+const photoHtmlModal = document.querySelector("#photoHtmlModal");
+const photoHtmlFrame = document.querySelector("#photoHtmlFrame");
+function closePhotoHtmlModal() {
+  photoHtmlModal.classList.remove("open");
+  photoHtmlModal.setAttribute("aria-hidden", "true");
+}
+
+document.querySelector("#imageToHtmlButton").addEventListener("click", () => {
+  photoHtmlModal.classList.add("open");
+  photoHtmlModal.setAttribute("aria-hidden", "false");
+});
+document.querySelector("#closePhotoHtmlModal").addEventListener("click", closePhotoHtmlModal);
+photoHtmlModal.addEventListener("click", event => {
+  if (event.target === photoHtmlModal) closePhotoHtmlModal();
+});
+document.querySelector("#photoHtmlOcrButton").addEventListener("click", () => {
+  closePhotoHtmlModal();
+  el.imageToHtmlInput.click();
+});
+window.addEventListener("message", event => {
+  if (
+    event.source !== photoHtmlFrame.contentWindow ||
+    event.data?.type !== "coderun:photo-html" ||
+    typeof event.data.html !== "string"
+  ) return;
+
+  const file = { name: "index.html", language: "HTML", content: event.data.html };
+  addFilesToWorkspace([file]);
+  openFile(file.name);
+  setPreviewDocument(buildPreview());
+  closePhotoHtmlModal();
+  writeTerminal("Fotoğraftan oluşturulan HTML index.html dosyasına aktarıldı.");
+});
+
 document.querySelector("#terminalClose").addEventListener("click", () => {
   el.terminal.style.display = "none";
   document.querySelector(".editor-pane").style.gridTemplateRows = "44px minmax(200px, 1fr) 0";
@@ -1899,7 +1934,6 @@ document.querySelector("#terminalClose").addEventListener("click", () => {
 
 document.querySelector("#openFilesButton").addEventListener("click", () => document.querySelector("#fileInput").click());
 document.querySelector("#openZipButton").addEventListener("click", () => document.querySelector("#zipInput").click());
-el.imageToHtmlButton.addEventListener("click", () => el.imageToHtmlInput.click());
 el.imageToHtmlInput.addEventListener("change", async event => {
   const image = event.target.files?.[0];
   if (image) await generateHtmlFromImage(image);

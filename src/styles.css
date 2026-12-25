@@ -574,6 +574,47 @@ button { color: inherit; cursor: pointer; }
   color: #b7bdc7;
   font-size: 20px;
 }
+.photo-html-modal {
+  position: fixed;
+  z-index: 260;
+  inset: 0;
+  display: none;
+  padding: 2vh;
+  background: rgba(0, 0, 0, .78);
+}
+.photo-html-modal.open { display: grid; }
+.photo-html-dialog {
+  width: min(1500px, 100%);
+  height: min(960px, 96vh);
+  justify-self: center;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid #30343c;
+  border-radius: 12px;
+  background: #101216;
+  box-shadow: 0 24px 80px rgba(0, 0, 0, .55);
+}
+.photo-html-header {
+  min-height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 12px 6px 18px;
+}
+.photo-html-header h2 { margin: 0; font-size: 14px; }
+.photo-html-header > div { display: flex; align-items: center; gap: 8px; }
+.photo-html-header #photoHtmlOcrButton {
+  min-height: 30px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 0 10px;
+  background: #171a20;
+  color: #d7dbe2;
+  font-size: 11px;
+}
+.photo-html-dialog iframe { flex: 1; width: 100%; min-height: 0; border: 0; }
 .delete-confirm-modal {
   position: fixed;
   z-index: 300;
