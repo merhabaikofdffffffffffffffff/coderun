@@ -101,6 +101,7 @@
             <div class="preview-title">
               <span class="status-dot"></span>
               <span>Önizleme</span>
+              <div class="preview-size-controls"><button data-preview-size="desktop" class="active">100%</button><button data-preview-size="tablet">Tablet</button><button data-preview-size="mobile">Telefon</button></div>
             </div>
             <div class="preview-actions">
               <button id="refreshPreview" title="Yenile" aria-label="Yenile">
@@ -157,6 +158,7 @@
         </div>
       </section>
     </div>
+    <div class="source-control-modal" id="sourceControlModal" aria-hidden="true"><section class="source-control-dialog"><header><h2>GitHub Kaynak Kontrolü</h2><button id="closeSourceControlButton">×</button></header><label>GitHub Token<input id="githubTokenInput" type="password" autocomplete="off"></label><label>Depo (owner/repo)<input id="githubRepoInput" placeholder="kullanıcı/depo"></label><label>Dal<input id="githubBranchInput" value="main"></label><p id="sourceControlStatus">Token yalnızca bu sekmede bellekte tutulur.</p><button id="githubCompareButton">Değişiklikleri karşılaştır</button><button id="githubPushButton">Commit ve Push</button></section></div>
     <div class="env-modal" id="environmentModal" aria-hidden="true">
       <section class="env-dialog" role="dialog" aria-modal="true" aria-labelledby="environmentTitle">
         <header class="env-dialog-header">
