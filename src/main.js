@@ -1449,7 +1449,7 @@ async function generateHtmlFromImage(image) {
       : recognizedLines.flatMap(line => line.words || []);
     const minimumConfidence = 82;
     const lines = recognizedWords.length
-      ? clusterOcrWords(recognizedWords, minimumConfidence)
+      ? clusterOcrWords(recognizedWords, minimumConfidence, imagePixels)
       : filterReliableOcrLines(recognizedLines, minimumConfidence);
     const maskBoxes = recognizedWords.length
       ? filterReliableOcrWords(recognizedWords, minimumConfidence)

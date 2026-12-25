@@ -263,13 +263,70 @@ describe("image OCR HTML generation", () => {
     expect(filterReliableOcrWords(words).some(word => word.text === "★")).toBe(false);
   });
 
-  it("keeps adjacent button labels in separate OCR blocks when their gap exceeds 0.85 word heights", () => {
+  it("keeps adjacent button labels in separate OCR blocks when their gap exceeds 0.6 word heights", () => {
     const words = [
       { text: "Paste", confidence: 95, bbox: { x0: 10, y0: 10, x1: 50, y1: 30 } },
       { text: "Delete", confidence: 95, bbox: { x0: 68, y0: 10, x1: 108, y1: 30 } }
     ];
 
     expect(clusterOcrWords(words, 70).map(group => group.text)).toEqual(["Paste", "Delete"]);
+  });
+
+  it("keeps short Turkish words separate when their box gap exceeds 0.6 word heights", () => {
+    const words = [
+      { text: "Alim", confidence: 95, bbox: { x0: 5, y0: 10, x1: 20, y1: 20 } },
+      { text: "Semi", confidence: 95, bbox: { x0: 29, y0: 10, x1: 44, y1: 20 } },
+      { text: "Basir", confidence: 95, bbox: { x0: 53, y0: 10, x1: 68, y1: 20 } }
+    ];
+
+    expect(clusterOcrWords(words, 82).map(group => group.text)).toEqual(["Alim", "Semi", "Basir"]);
+  });
+
+  it("does not join OCR words when a dark vertical divider lies between their boxes", () => {
+    const width = 24;
+    const height = 20;
+    const data = new Uint8ClampedArray(width * height * 4);
+    for (let offset = 0; offset < data.length; offset += 4) {
+      data.set([255, 255, 255, 255], offset);
+    }
+    for (let y = 5; y < 15; y++) {
+      data.set([20, 20, 20, 255], (y * width + 9) * 4);
+    }
+    const words = [
+      { text: "Alim", confidence: 95, bbox: { x0: 2, y0: 5, x1: 8, y1: 15 } },
+      { text: "Semi", confidence: 95, bbox: { x0: 10, y0: 5, x1: 16, y1: 15 } }
+    ];
+
+    expect(clusterOcrWords(words, 82, { data, width, height }).map(group => group.text))
+      .toEqual(["Alim", "Semi"]);
+  });
+
+  it("constrains text inside a detected closed dark container", () => {
+    const width = 60;
+    const height = 40;
+    const data = new Uint8ClampedArray(width * height * 4);
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const isBorder = x === 5 || x === 54 || y === 5 || y === 34;
+        const color = isBorder ? [20, 20, 20, 255] : [255, 255, 255, 255];
+        data.set(color, (y * width + x) * 4);
+      }
+    }
+    const line = {
+      text: "Evrendeki Düzen",
+      confidence: 95,
+      bbox: { x0: 15, y0: 15, x1: 35, y1: 25 }
+    };
+    const analysis = analyzeImagePixels({ data, width, height }, width, height, [line], {
+      vectorArtwork: true
+    });
+    const html = buildImageHtml([line], width, height, analysis);
+    const containerWidth = Number(html.match(/--container-width:([\d.]+)%/)?.[1]);
+
+    expect(html).toContain('class="text-block in-container"');
+    expect(html).toContain("--container-width:");
+    expect(containerWidth).toBeCloseTo((35 / width) * 100);
+    expect(html).toContain("white-space: normal; overflow-wrap: break-word;");
   });
 
   it("replaces OCR foreground pixels with the local background for vector tracing", () => {

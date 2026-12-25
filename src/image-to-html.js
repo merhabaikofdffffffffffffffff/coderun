@@ -515,7 +515,8 @@ export function analyzeImagePixels(imageData, sourceWidth, sourceHeight, lines =
     background: colorHex(...background),
     regions: options.vectorArtwork ? [] : detectColorRegions(data, width, height, background),
     visualRegions: options.vectorArtwork ? [] : detectVisualRegions(data, width, height, scaledLines),
-    textStyles
+    textStyles,
+    imageData
   };
 }
 
@@ -550,6 +551,29 @@ function isOcrWordOrConnector(text) {
   return /[a-zA-ZçğıöşüÇĞİÖŞÜ0-9]{2,}/.test(text) || /^[/&+-]$/.test(text);
 }
 
+function hasDarkVerticalDivider(imageData, firstWord, secondWord) {
+  if (!imageData?.data) return false;
+  const { data, width, height } = imageData;
+  const xStart = Math.max(0, Math.ceil(firstWord.bbox.x1));
+  const xEnd = Math.min(width - 1, Math.floor(secondWord.bbox.x0));
+  const yStart = Math.max(0, Math.ceil(Math.max(firstWord.bbox.y0, secondWord.bbox.y0)));
+  const yEnd = Math.min(height - 1, Math.floor(Math.min(firstWord.bbox.y1, secondWord.bbox.y1)));
+  if (xStart > xEnd || yStart > yEnd) return false;
+  const sampleCount = yEnd - yStart + 1;
+  if (sampleCount < 3) return false;
+
+  for (let x = xStart; x <= xEnd; x++) {
+    let darkPixels = 0;
+    for (let y = yStart; y <= yEnd; y++) {
+      const offset = (y * width + x) * 4;
+      const luminance = data[offset] * 0.299 + data[offset + 1] * 0.587 + data[offset + 2] * 0.114;
+      if (data[offset + 3] >= 128 && luminance <= 100) darkPixels++;
+    }
+    if (darkPixels / sampleCount >= 0.65) return true;
+  }
+  return false;
+}
+
 export function filterReliableOcrWords(words, minimumConfidence = 85) {
   return words
     .filter(word =>
@@ -561,7 +585,7 @@ export function filterReliableOcrWords(words, minimumConfidence = 85) {
     );
 }
 
-export function clusterOcrWords(words, minimumConfidence = 85) {
+export function clusterOcrWords(words, minimumConfidence = 85, imageData) {
   const candidates = filterReliableOcrWords(words, minimumConfidence)
     .sort((first, second) =>
       ((first.bbox.y0 + first.bbox.y1) / 2) - ((second.bbox.y0 + second.bbox.y1) / 2) ||
@@ -580,7 +604,14 @@ export function clusterOcrWords(words, minimumConfidence = 85) {
       const maxHeight = Math.max(wordHeight, groupHeight);
       const verticalDistance = Math.abs(wordCenter - groupCenter);
       const horizontalGap = word.bbox.x0 - group.bbox.x1;
-      if (verticalDistance > maxHeight * 0.65 || horizontalGap > wordHeight * 0.85) continue;
+      const dividerWord = group.words.reduce((rightmost, candidate) =>
+        candidate.bbox.x1 > rightmost.bbox.x1 ? candidate : rightmost
+      );
+      if (
+        verticalDistance > maxHeight * 0.65 ||
+        horizontalGap > wordHeight * 0.6 ||
+        hasDarkVerticalDivider(imageData, dividerWord, word)
+      ) continue;
       if (verticalDistance < closestDistance) {
         closestGroup = group;
         closestDistance = verticalDistance;
@@ -868,6 +899,82 @@ export async function traceImageSvg(potrace, imageBitmapSource) {
   return svg;
 }
 
+function findTextContainerBounds(imageData, bbox, sourceWidth, sourceHeight) {
+  if (!imageData?.data || !bbox || !sourceWidth || !sourceHeight) return null;
+  const { data, width, height } = imageData;
+  const scaleX = width / sourceWidth;
+  const scaleY = height / sourceHeight;
+  const x0 = bounded(Math.floor(bbox.x0 * scaleX), width);
+  const x1 = bounded(Math.ceil(bbox.x1 * scaleX), width);
+  const y0 = bounded(Math.floor(bbox.y0 * scaleY), height);
+  const y1 = bounded(Math.ceil(bbox.y1 * scaleY), height);
+  const textHeight = Math.max(1, y1 - y0);
+  const verticalPadding = Math.max(2, Math.round(textHeight * 0.35));
+  const verticalStart = Math.max(0, y0 - verticalPadding);
+  const verticalEnd = Math.min(height - 1, y1 + verticalPadding);
+  const horizontalSearch = Math.min(320, Math.max(30, Math.round(textHeight * 12)));
+  const horizontalSearchY = Math.min(height, Math.max(60, Math.round(textHeight * 12)));
+
+  const isDark = (x, y) => {
+    const offset = (y * width + x) * 4;
+    return data[offset + 3] >= 128 &&
+      data[offset] * 0.299 + data[offset + 1] * 0.587 + data[offset + 2] * 0.114 <= 100;
+  };
+  const verticalCoverage = x => {
+    let darkPixels = 0;
+    const total = verticalEnd - verticalStart + 1;
+    for (let y = verticalStart; y <= verticalEnd; y++) {
+      if (isDark(x, y)) darkPixels++;
+    }
+    return total ? darkPixels / total : 0;
+  };
+  let left = null;
+  for (let x = x0 - 1; x >= Math.max(0, x0 - horizontalSearch); x--) {
+    if (verticalCoverage(x) >= 0.65) {
+      left = x;
+      break;
+    }
+  }
+  let right = null;
+  for (let x = x1; x < Math.min(width, x1 + horizontalSearch); x++) {
+    if (verticalCoverage(x) >= 0.65) {
+      right = x;
+      break;
+    }
+  }
+  if (left === null || right === null || right - left < x1 - x0) return null;
+
+  const horizontalCoverage = y => {
+    let darkPixels = 0;
+    for (let x = left; x <= right; x++) {
+      if (isDark(x, y)) darkPixels++;
+    }
+    return darkPixels / (right - left + 1);
+  };
+  let top = null;
+  for (let y = y0 - 1; y >= Math.max(0, y0 - horizontalSearchY); y--) {
+    if (horizontalCoverage(y) >= 0.65) {
+      top = y;
+      break;
+    }
+  }
+  let bottom = null;
+  for (let y = y1; y < Math.min(height, y1 + horizontalSearchY); y++) {
+    if (horizontalCoverage(y) >= 0.65) {
+      bottom = y;
+      break;
+    }
+  }
+  if (top === null || bottom === null || bottom - top < textHeight * 1.5) return null;
+
+  return {
+    left: left / scaleX,
+    right: right / scaleX,
+    top: top / scaleY,
+    bottom: bottom / scaleY
+  };
+}
+
 export function buildImageHtml(lines, width, height, analysis = {}) {
   const imageWidth = Math.max(1, Number(width) || 1);
   const imageHeight = Math.max(1, Number(height) || 1);
@@ -901,7 +1008,16 @@ export function buildImageHtml(lines, width, height, analysis = {}) {
     )
     .map(line => {
       const text = line.text.trim();
-      const x = bounded(line.bbox.x0, imageWidth);
+      const container = findTextContainerBounds(
+        analysis.imageData,
+        line.bbox,
+        imageWidth,
+        imageHeight
+      );
+      const x = Math.max(
+        bounded(line.bbox.x0, imageWidth),
+        container ? container.left + 4 : 0
+      );
       const y = bounded(line.bbox.y0, imageHeight);
       const blockWidth = Math.max(0, bounded(line.bbox.x1, imageWidth) - x);
       const blockHeight = Math.max(0, bounded(line.bbox.y1, imageHeight) - y);
@@ -909,7 +1025,16 @@ export function buildImageHtml(lines, width, height, analysis = {}) {
         blockHeight * 0.72,
         (blockWidth / Math.max(1, text.length)) * 1.65
       );
-      return { line, text, x, y, blockWidth, blockHeight, fontSize };
+      return {
+        line,
+        text,
+        x,
+        y,
+        blockWidth,
+        blockHeight,
+        fontSize,
+        container
+      };
     });
   textEntries.sort((first, second) =>
     (first.y + first.blockHeight / 2) - (second.y + second.blockHeight / 2) ||
@@ -941,19 +1066,37 @@ export function buildImageHtml(lines, width, height, analysis = {}) {
     .sort((first, second) => first.centerY - second.centerY)
     .flatMap(row => {
       row.entries.sort((first, second) => first.x - second.x);
-      let previousRight = -Infinity;
+      const previousRights = new Map();
       return row.entries.map(entry => {
+        const containerKey = entry.container
+          ? `${entry.container.left}:${entry.container.right}:${entry.container.top}:${entry.container.bottom}`
+          : "unboxed";
+        const previousRight = previousRights.get(containerKey) ?? -Infinity;
         const x = Math.max(entry.x, previousRight + (Number.isFinite(previousRight) ? 6 : 0));
-        const availableWidth = Math.max(0, imageWidth - x);
+        const availableWidth = Math.max(0, Math.min(
+          imageWidth - x,
+          entry.container ? entry.container.right - x - 4 : imageWidth - x
+        ));
+        const containerWidth = entry.container
+          ? Math.max(0, entry.container.right - x - 4)
+          : null;
         const fontSize = Math.min(
           entry.fontSize,
-          availableWidth / (Math.max(1, entry.text.length) * 0.58)
+          entry.container
+            ? entry.fontSize
+            : availableWidth / (Math.max(1, entry.text.length) * 0.58)
         );
         const fontSizeCqw = (fontSize / imageWidth) * 100;
-        const estimatedWidth = entry.text.length * fontSize * 0.58;
-        previousRight = x + estimatedWidth;
+        const estimatedWidth = entry.container
+          ? Math.min(availableWidth, entry.text.length * fontSize * 0.58)
+          : entry.text.length * fontSize * 0.58;
+        previousRights.set(containerKey, x + estimatedWidth);
         const textStyle = analysis.textStyles?.get(entry.line) || { color: "#172033", bold: false };
-        return `<span class="text-block" style="--x:${(x / imageWidth) * 100}%;--y:${(entry.y / imageHeight) * 100}%;--w:${(entry.blockWidth / imageWidth) * 100}%;--h:${(entry.blockHeight / imageHeight) * 100}%;--font-size:${fontSizeCqw}cqw;--text-color:${textStyle.color};--font-weight:${textStyle.bold ? 700 : 400}">${escapeHtml(entry.text)}</span>`;
+        const className = entry.container ? "text-block in-container" : "text-block";
+        const containerStyle = entry.container
+          ? `--container-width:${(containerWidth / imageWidth) * 100}%;`
+          : "";
+        return `<span class="${className}" style="--x:${(x / imageWidth) * 100}%;--y:${(entry.y / imageHeight) * 100}%;--w:${(entry.blockWidth / imageWidth) * 100}%;--h:${(entry.blockHeight / imageHeight) * 100}%;${containerStyle}--font-size:${fontSizeCqw}cqw;--text-color:${textStyle.color};--font-weight:${textStyle.bold ? 700 : 400}">${escapeHtml(entry.text)}</span>`;
       });
     });
 
@@ -975,6 +1118,7 @@ export function buildImageHtml(lines, width, height, analysis = {}) {
     .color-region { position: absolute; z-index: 1; left: var(--x); top: var(--y); width: var(--w); height: var(--h); border-radius: var(--radius); background: var(--region-gradient, var(--region-color)); box-shadow: var(--region-shadow, none); }
     .visual-slice { position: absolute; z-index: 2; left: var(--x); top: var(--y); width: var(--w); height: var(--h); object-fit: fill; }
     .text-block { position: absolute; z-index: 3; left: var(--x); top: var(--y); width: max-content; min-width: var(--w); max-width: calc(var(--w) + 4px); min-height: var(--h); display: flex; align-items: center; overflow: visible; color: var(--text-color); font-size: var(--font-size); font-weight: var(--font-weight); line-height: 1.15; white-space: nowrap; }
+    .text-block.in-container { min-width: 0; max-width: var(--container-width); white-space: normal; overflow-wrap: break-word; }
     @media (max-width: 600px) { body { padding: 12px; } .page { min-height: calc(100vh - 24px); } }
   </style>
 </head>
