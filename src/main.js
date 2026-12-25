@@ -16,6 +16,7 @@ import {
   filterReliableOcrLines,
   isIconImage,
   maskOcrTextForVector,
+  normalizePaddleOcrItems,
   preparePotraceCanvas,
   traceImageSvg
 } from "./image-to-html.js";
@@ -1430,24 +1431,61 @@ async function generateHtmlFromImage(image) {
     context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
     const imagePixels = context.getImageData(0, 0, canvas.width, canvas.height);
 
-    const { createWorker } = await import("tesseract.js");
-    let lastStatus = "";
-    worker = await createWorker("tur+eng", 1, {
-      logger: ({ status }) => {
-        if (status && status !== lastStatus) {
-          lastStatus = status;
-          writeTerminal(`OCR: ${status}`);
-        }
-      }
-    });
-    const { data } = await worker.recognize(image, {}, { blocks: true });
-    const recognizedLines = (data.blocks || []).flatMap(block =>
-      (block.paragraphs || []).flatMap(paragraph => paragraph.lines || [])
-    );
-    const recognizedWords = data.words?.length
-      ? data.words
-      : recognizedLines.flatMap(line => line.words || []);
     const minimumConfidence = 82;
+    let recognizedLines = [];
+    let recognizedWords = [];
+    try {
+      writeTerminal("Yerel PaddleOCR motoru hazırlanıyor; ilk kullanımda model dosyaları indirilir.");
+      const { INLINED_ORT_VERSION, PaddleOCR } = await import("@uzen/paddleocr-js");
+      if (!INLINED_ORT_VERSION) {
+        throw new Error("PaddleOCR does not expose its ONNX Runtime version.");
+      }
+      const ocr = await PaddleOCR.create({
+        lang: "tr",
+        ocrVersion: "PP-OCRv6",
+        worker: true,
+        ortOptions: {
+          backend: "wasm",
+          numThreads: 1,
+          wasmPaths: `https://cdn.jsdelivr.net/npm/onnxruntime-web@${INLINED_ORT_VERSION}/dist/`
+        }
+      });
+      try {
+        const result = await ocr.predict(image);
+        recognizedLines = filterReliableOcrLines(
+          normalizePaddleOcrItems(result.items),
+          minimumConfidence
+        );
+      } finally {
+        await ocr.dispose();
+      }
+      if (recognizedLines.length) {
+        writeTerminal(`PaddleOCR ${recognizedLines.length} güvenilir metin satırı buldu.`);
+      }
+    } catch (error) {
+      writeTerminal(`PaddleOCR kullanılamadı: ${error.message}; Tesseract ile devam ediliyor.`);
+    }
+
+    if (!recognizedLines.length) {
+      const { createWorker } = await import("tesseract.js");
+      let lastStatus = "";
+      worker = await createWorker("tur+eng", 1, {
+        logger: ({ status }) => {
+          if (status && status !== lastStatus) {
+            lastStatus = status;
+            writeTerminal(`OCR: ${status}`);
+          }
+        }
+      });
+      const { data } = await worker.recognize(image, {}, { blocks: true });
+      recognizedLines = (data.blocks || []).flatMap(block =>
+        (block.paragraphs || []).flatMap(paragraph => paragraph.lines || [])
+      );
+      recognizedWords = data.words?.length
+        ? data.words
+        : recognizedLines.flatMap(line => line.words || []);
+    }
+
     const lines = recognizedWords.length
       ? clusterOcrWords(recognizedWords, minimumConfidence, imagePixels)
       : filterReliableOcrLines(recognizedLines, minimumConfidence);

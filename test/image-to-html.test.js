@@ -7,6 +7,7 @@ import {
   filterReliableOcrLines,
   isIconImage,
   maskOcrTextForVector,
+  normalizePaddleOcrItems,
   preparePotraceCanvas,
   quantizeImageForVector,
   sliceImageRegions,
@@ -20,6 +21,24 @@ describe("image OCR HTML generation", () => {
     expect(isIconImage(320, 320)).toBe(true);
     expect(isIconImage(321, 320)).toBe(false);
     expect(isIconImage(320, 321)).toBe(false);
+  });
+
+  it("normalizes PaddleOCR polygons to confidence-scored OCR boxes", () => {
+    expect(normalizePaddleOcrItems([
+      {
+        text: "Şüphesiz",
+        score: 0.91,
+        poly: [[12, 8], [62, 8], [62, 28], [12, 28]]
+      },
+      { text: "bad polygon", score: 0.99, poly: [[0, 0], [1, 1]] },
+      { text: "no score", poly: [[0, 0], [2, 0], [2, 2], [0, 2]] }
+    ])).toEqual([
+      {
+        text: "Şüphesiz",
+        confidence: 91,
+        bbox: { x0: 12, y0: 8, x1: 62, y1: 28 }
+      }
+    ]);
   });
 
   it("filters symbol-only, short consonant-only, numeric, and square icon OCR", () => {

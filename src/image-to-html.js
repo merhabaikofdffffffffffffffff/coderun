@@ -563,6 +563,35 @@ export function isIconImage(width, height) {
   return width <= 320 && height <= 320;
 }
 
+export function normalizePaddleOcrItems(items) {
+  if (!Array.isArray(items)) return [];
+  return items.flatMap(item => {
+    if (
+      typeof item?.text !== "string" ||
+      !item.text.trim() ||
+      !Array.isArray(item.poly) ||
+      !Number.isFinite(item.score)
+    ) return [];
+    const points = item.poly.filter(point =>
+      Array.isArray(point) && Number.isFinite(point[0]) && Number.isFinite(point[1])
+    );
+    if (points.length < 4) return [];
+    const xs = points.map(([x]) => x);
+    const ys = points.map(([, y]) => y);
+    const confidence = item.score <= 1 ? item.score * 100 : item.score;
+    return [{
+      text: item.text.trim(),
+      confidence,
+      bbox: {
+        x0: Math.min(...xs),
+        y0: Math.min(...ys),
+        x1: Math.max(...xs),
+        y1: Math.max(...ys)
+      }
+    }];
+  });
+}
+
 export function filterReliableOcrLines(lines, minimumConfidence = 85) {
   return lines.filter(line => {
     const text = line.text?.trim();

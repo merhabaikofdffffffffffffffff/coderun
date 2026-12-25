@@ -12,6 +12,7 @@
   "dependencies": {
     "@monaco-editor/react": "^4.7.0",
     "@tensorflow/tfjs": "^4.22.0",
+    "@uzen/paddleocr-js": "^1.0.1",
     "@vscode/codicons": "^0.0.46-24",
     "@vscode/vscode-languagedetection": "^1.0.23",
     "@webcontainer/api": "^1.6.4",

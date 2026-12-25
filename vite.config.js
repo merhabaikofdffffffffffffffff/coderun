@@ -1,6 +1,21 @@
 import { defineConfig } from "vite";
 
+function omitPaddleOnnxWasmAsset() {
+  return {
+    name: "omit-paddle-onnx-wasm-asset",
+    apply: "build",
+    generateBundle(_, bundle) {
+      for (const fileName of Object.keys(bundle)) {
+        if (fileName.startsWith("assets/ort-wasm-") && fileName.endsWith(".wasm")) {
+          delete bundle[fileName];
+        }
+      }
+    }
+  };
+}
+
 export default defineConfig({
+  plugins: [omitPaddleOnnxWasmAsset()],
   server: {
     headers: {
       "Cross-Origin-Opener-Policy": "same-origin",
