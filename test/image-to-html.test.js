@@ -34,6 +34,7 @@ describe("image OCR HTML generation", () => {
     expect(html).not.toContain("Başlık <test>");
     expect(html).toContain("width: max-content; min-width: var(--w); max-width: calc(var(--w) + 4px);");
     expect(html).toContain("overflow: visible");
+    expect(html).toContain("height: var(--h); display: flex; align-items: center;");
     expect(html).toContain("font-size: var(--font-size)");
   });
 
@@ -110,6 +111,34 @@ describe("image OCR HTML generation", () => {
     expect(html).toContain("background: #f0f0f0");
     expect(html).toContain("--region-color:#2864c8");
     expect(html).toContain("--text-color:#f0f0f0");
+  });
+
+  it("chooses darker ink pixels when the dominant text color has low background contrast", () => {
+    const width = 50;
+    const height = 20;
+    const background = [230, 235, 240, 255];
+    const lightInk = [200, 205, 210, 255];
+    const darkInk = [170, 175, 180, 255];
+    const data = new Uint8ClampedArray(width * height * 4);
+    for (let offset = 0; offset < data.length; offset += 4) {
+      data.set(background, offset);
+    }
+    const line = {
+      text: "Kitaplık",
+      confidence: 95,
+      bbox: { x0: 10, y0: 5, x1: 40, y1: 15 }
+    };
+    for (let x = 20; x < 30; x++) data.set(lightInk, (10 * width + x) * 4);
+    data.set(darkInk, (8 * width + 12) * 4);
+    data.set(darkInk, (9 * width + 12) * 4);
+
+    const analysis = analyzeImagePixels({ data, width, height }, width, height, [line], {
+      vectorArtwork: true
+    });
+    const html = buildImageHtml([line], width, height, analysis);
+
+    expect(analysis.textStyles.get(line).color).toBe("#b4b9be");
+    expect(html).toContain('style="--x:24%;--y:25%');
   });
 
   it("skips grid-based region analysis when vector artwork is requested", () => {
@@ -234,8 +263,16 @@ describe("image OCR HTML generation", () => {
       unreliableLine,
       falseGlyph,
       validShortWord,
+      { text: "88", confidence: 99, bbox: { x0: 1, y0: 1, x1: 9, y1: 9 } },
+      { text: "Mlk", confidence: 99 },
+      { text: "Mülk", confidence: 99, bbox: { x0: 0, y0: 0, x1: 30, y1: 20 } },
+      { text: "Home", confidence: 99, bbox: { x0: 0, y0: 0, x1: 20, y1: 20 } },
       { text: "belirsiz" }
-    ])).toEqual([reliableLine, validShortWord]);
+    ])).toEqual([
+      reliableLine,
+      validShortWord,
+      { text: "Mülk", confidence: 99, bbox: { x0: 0, y0: 0, x1: 30, y1: 20 } }
+    ]);
     expect(filterReliableOcrLines([
       { text: "Arama", confidence: 70 },
       { text: "Düşük", confidence: 69 }
@@ -283,18 +320,18 @@ describe("image OCR HTML generation", () => {
   });
 
   it("does not join OCR words when a dark vertical divider lies between their boxes", () => {
-    const width = 24;
+    const width = 40;
     const height = 20;
     const data = new Uint8ClampedArray(width * height * 4);
     for (let offset = 0; offset < data.length; offset += 4) {
       data.set([255, 255, 255, 255], offset);
     }
     for (let y = 5; y < 15; y++) {
-      data.set([20, 20, 20, 255], (y * width + 9) * 4);
+      data.set([20, 20, 20, 255], (y * width + 17) * 4);
     }
     const words = [
-      { text: "Alim", confidence: 95, bbox: { x0: 2, y0: 5, x1: 8, y1: 15 } },
-      { text: "Semi", confidence: 95, bbox: { x0: 10, y0: 5, x1: 16, y1: 15 } }
+      { text: "Alim", confidence: 95, bbox: { x0: 2, y0: 5, x1: 16, y1: 15 } },
+      { text: "Semi", confidence: 95, bbox: { x0: 18, y0: 5, x1: 32, y1: 15 } }
     ];
 
     expect(clusterOcrWords(words, 82, { data, width, height }).map(group => group.text))

@@ -179,11 +179,13 @@ function estimateTextStyle(data, width, height, line, sourceWidth, sourceHeight)
   );
 
   const inkBuckets = new Map();
+  const inkSamples = [];
   let inkPixels = 0;
   for (let y = y0; y < y1; y++) {
     for (let x = x0; x < x1; x++) {
       const color = pixelAt(data, width, x, y);
       if (!isTextPixel(color, localBackground)) continue;
+      inkSamples.push(color);
       const key = quantizedColor(...color, 16);
       const bucket = inkBuckets.get(key) || { count: 0, total: [0, 0, 0] };
       bucket.count++;
@@ -195,11 +197,16 @@ function estimateTextStyle(data, width, height, line, sourceWidth, sourceHeight)
     }
   }
   const dominantInk = [...inkBuckets.values()].sort((first, second) => second.count - first.count)[0];
-  const inkColor = dominantInk
+  let inkColor = dominantInk
     ? dominantInk.total.map(channel => Math.round(channel / dominantInk.count))
     : localBackground[0] + localBackground[1] + localBackground[2] > 382
       ? [24, 32, 48]
       : [245, 247, 250];
+  if (dominantInk && colorDistance(inkColor, localBackground) < 65 && inkSamples.length) {
+    inkSamples.sort((first, second) => luminance(first) - luminance(second));
+    const darkestSamples = inkSamples.slice(0, Math.max(1, Math.ceil(inkSamples.length * 0.2)));
+    inkColor = averageColor(darkestSamples);
+  }
   const boxArea = Math.max(1, boxWidth * boxHeight);
   const inkDensity = inkPixels / boxArea;
 
@@ -527,7 +534,12 @@ export function isIconImage(width, height) {
 export function filterReliableOcrLines(lines, minimumConfidence = 85) {
   return lines.filter(line => {
     const text = line.text?.trim();
-    if (!text || !Number.isFinite(line.confidence) || line.confidence < minimumConfidence) return false;
+    if (
+      !text ||
+      isIconLikeOcrText(text, line.bbox) ||
+      !Number.isFinite(line.confidence) ||
+      line.confidence < minimumConfidence
+    ) return false;
     const characters = Array.from(text);
     return characters.length !== 1 &&
       /[a-zA-ZçğıöşüÇĞİÖŞÜ0-9]{2,}/.test(text);
@@ -549,6 +561,49 @@ function joinOcrWords(words) {
 
 function isOcrWordOrConnector(text) {
   return /[a-zA-ZçğıöşüÇĞİÖŞÜ0-9]{2,}/.test(text) || /^[/&+-]$/.test(text);
+}
+
+function isIconLikeOcrText(text, bbox) {
+  if (/^[0-9]+$/.test(text)) return true;
+  const lettersOrDigitsOnly = /^[a-zA-ZçğıöşüÇĞİÖŞÜ0-9]+$/.test(text);
+  if (
+    lettersOrDigitsOnly &&
+    text.length <= 4 &&
+    !/[aeıioöuüAEIİOÖUÜ]/.test(text)
+  ) return true;
+
+  if (bbox && /[a-zA-ZçğıöşüÇĞİÖŞÜ0-9]/.test(text)) {
+    const boxHeight = bbox.y1 - bbox.y0;
+    if (boxHeight <= 0 || (bbox.x1 - bbox.x0) / boxHeight < 1.3) return true;
+  }
+  return false;
+}
+
+function findFirstInkPixelX(imageData, bbox, sourceWidth, sourceHeight, style) {
+  if (!imageData?.data || !bbox) return null;
+  const background = parseHexColor(style?.background);
+  const ink = parseHexColor(style?.color);
+  if (!background) return null;
+  const scaleX = imageData.width / sourceWidth;
+  const scaleY = imageData.height / sourceHeight;
+  const x0 = bounded(Math.floor(bbox.x0 * scaleX), imageData.width - 1);
+  const x1 = Math.max(x0 + 1, bounded(Math.ceil(bbox.x1 * scaleX), imageData.width));
+  const y0 = bounded(Math.floor(bbox.y0 * scaleY), imageData.height - 1);
+  const y1 = Math.max(y0 + 1, bounded(Math.ceil(bbox.y1 * scaleY), imageData.height));
+  const requiredHits = Math.max(1, Math.ceil((y1 - y0) * 0.08));
+
+  for (let x = x0; x < x1; x++) {
+    let hits = 0;
+    for (let y = y0; y < y1; y++) {
+      const color = pixelAt(imageData.data, imageData.width, x, y);
+      if (
+        colorDistance(color, background) > 32 &&
+        (!ink || colorDistance(color, ink) <= colorDistance(color, background))
+      ) hits++;
+    }
+    if (hits >= requiredHits) return x / scaleX;
+  }
+  return null;
 }
 
 function hasDarkVerticalDivider(imageData, firstWord, secondWord) {
@@ -579,6 +634,7 @@ export function filterReliableOcrWords(words, minimumConfidence = 85) {
     .filter(word =>
       typeof word.text === "string" &&
       isOcrWordOrConnector(word.text.trim()) &&
+      !isIconLikeOcrText(word.text.trim(), word.bbox) &&
       word.bbox &&
       Number.isFinite(word.confidence) &&
       word.confidence >= minimumConfidence
@@ -1014,8 +1070,15 @@ export function buildImageHtml(lines, width, height, analysis = {}) {
         imageWidth,
         imageHeight
       );
+      const inkX = findFirstInkPixelX(
+        analysis.imageData,
+        line.bbox,
+        imageWidth,
+        imageHeight,
+        analysis.textStyles?.get(line)
+      );
       const x = Math.max(
-        bounded(line.bbox.x0, imageWidth),
+        inkX ?? bounded(line.bbox.x0, imageWidth),
         container ? container.left + 4 : 0
       );
       const y = bounded(line.bbox.y0, imageHeight);
@@ -1117,7 +1180,7 @@ export function buildImageHtml(lines, width, height, analysis = {}) {
     .photo-base { position: absolute; z-index: 1; inset: 0; width: 100%; height: 100%; object-fit: fill; pointer-events: none; }
     .color-region { position: absolute; z-index: 1; left: var(--x); top: var(--y); width: var(--w); height: var(--h); border-radius: var(--radius); background: var(--region-gradient, var(--region-color)); box-shadow: var(--region-shadow, none); }
     .visual-slice { position: absolute; z-index: 2; left: var(--x); top: var(--y); width: var(--w); height: var(--h); object-fit: fill; }
-    .text-block { position: absolute; z-index: 3; left: var(--x); top: var(--y); width: max-content; min-width: var(--w); max-width: calc(var(--w) + 4px); min-height: var(--h); display: flex; align-items: center; overflow: visible; color: var(--text-color); font-size: var(--font-size); font-weight: var(--font-weight); line-height: 1.15; white-space: nowrap; }
+    .text-block { position: absolute; z-index: 3; left: var(--x); top: var(--y); width: max-content; min-width: var(--w); max-width: calc(var(--w) + 4px); height: var(--h); display: flex; align-items: center; overflow: visible; color: var(--text-color); font-size: var(--font-size); font-weight: var(--font-weight); line-height: 1.15; white-space: nowrap; }
     .text-block.in-container { min-width: 0; max-width: var(--container-width); white-space: normal; overflow-wrap: break-word; }
     @media (max-width: 600px) { body { padding: 12px; } .page { min-height: calc(100vh - 24px); } }
   </style>
