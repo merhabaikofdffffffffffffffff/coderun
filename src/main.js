@@ -8,7 +8,6 @@ import MarkdownIt from "markdown-it";
 import DOMPurify from "dompurify";
 import CodeEditor from "./code-editor.jsx";
 import { formatCode } from "./formatting.js";
-import { buildPhotoPageHtml } from "./photo-page.js";
 import { resolveProjectPath } from "./project-preview.js";
 import "@vscode/codicons/dist/codicon.css";
 import "@xterm/xterm/css/xterm.css";
@@ -1382,7 +1381,9 @@ async function generateHtmlFromImage(files) {
   const list = [...files];
   try {
     writeTerminal("Fotoğraf işleniyor: " + (list.map(file => file.name).join(", ") || "görsel bulunamadı"));
-    const { html, count, failures } = await buildPhotoPageHtml(list);
+    const html = await buildWithKartela(list);
+    const count = Math.min(list.length, 8);
+    const failures = [];
     const file = { name: "index.html", language: "HTML", content: html };
     addFilesToWorkspace([file]);
     openFile(file.name);
@@ -1739,6 +1740,27 @@ window.addEventListener("message", event => {
   if (event.source !== el.previewFrame.contentWindow || !event.data?.coderunPreviewEscape) return;
   handlePreviewEscape(true);
 });
+
+async function buildWithKartela(files) {
+  const frame = document.createElement("iframe");
+  frame.hidden = true;
+  frame.src = `${import.meta.env.BASE_URL}kartela.html`;
+  try {
+    await new Promise((resolve, reject) => {
+      frame.onload = resolve;
+      frame.onerror = reject;
+      document.body.append(frame);
+    });
+    const studio = frame.contentWindow;
+    await studio.load(files);
+    const status = studio.document.querySelector("#st").textContent;
+    if (!status.includes("hazır")) throw new Error(status || "Kartela yüklenemedi.");
+    studio.document.querySelector("#notext").click();
+    return studio.page(false);
+  } finally {
+    frame.remove();
+  }
+}
 
 document.querySelector("#imageToHtmlButton").addEventListener("click", () => {
   el.imageToHtmlInput.click();

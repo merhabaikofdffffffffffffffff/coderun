@@ -89,7 +89,11 @@ file. If Vitest is not already a project dependency, CodeRun installs it into
 the WebContainer without adding it to `package.json`. Tests execute project
 code, so run them only for ZIPs you trust.
 
-Use **Resim Yükle** to turn photos into a finished page instantly: pick up to
+The photo button opens **Kartela** (`public/kartela.html`), a studio with ten
+designs; **CodeRun'a Ekle** writes the result to `index.html`. The earlier
+generator in `src/photo-page.js` is no longer wired to the button.
+
+Previously, **Resim Yükle** to turn photos into a finished page instantly: pick up to
 eight images and CodeRun builds a single self-contained `index.html` with
 embedded CSS, then opens it in the preview. The generator works entirely in the
 browser canvas: every photo is downscaled to a sensible size, compressed to a
