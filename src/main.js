@@ -8,18 +8,7 @@ import MarkdownIt from "markdown-it";
 import DOMPurify from "dompurify";
 import CodeEditor from "./code-editor.jsx";
 import { formatCode } from "./formatting.js";
-import {
-  analyzeImagePixels,
-  buildImageHtml,
-  clusterOcrWords,
-  filterReliableOcrWords,
-  filterReliableOcrLines,
-  isIconImage,
-  maskOcrTextForVector,
-  normalizePaddleOcrItems,
-  preparePotraceCanvas,
-  traceImageSvg
-} from "./image-to-html.js";
+import { buildPhotoPageHtml } from "./photo-page.js";
 import { resolveProjectPath } from "./project-preview.js";
 import "@vscode/codicons/dist/codicon.css";
 import "@xterm/xterm/css/xterm.css";
@@ -30,7 +19,6 @@ import { detectLanguage } from "./language-detection.js";
 const PISTON_URL = import.meta.env.VITE_PISTON_API_URL || "https://emkc.org/api/v2/piston/execute";
 const VITEST_VERSION = "5.1.2";
 const markdownRenderer = new MarkdownIt({ html: false, linkify: true, breaks: true });
-let potraceModulePromise;
 const PISTON_RUNTIMES = {
   Python: { language: "python", version: "3.10.0", filename: "main.py" },
   C: { language: "c", version: "10.2.0", filename: "main.c" },
@@ -1386,164 +1374,24 @@ function setPreviewDocument(content) {
   el.previewFrame.srcdoc = content;
 }
 
-function loadPotraceWasm() {
-  if (!potraceModulePromise) {
-    potraceModulePromise = import("esm-potrace-wasm")
-      .then(async module => {
-        await module.init();
-        return module;
-      })
-      .catch(error => {
-        potraceModulePromise = undefined;
-        throw error;
-      });
-  }
-  return potraceModulePromise;
-}
-
-async function generateHtmlFromImage(image) {
+async function generateHtmlFromImage(files) {
   showTerminal();
   clearTerminal();
   el.imageToHtmlButton.disabled = true;
   el.imageToHtmlButton.setAttribute("aria-busy", "true");
-  let worker;
-  let bitmap;
+  const list = [...files];
   try {
-    if (!image.type.startsWith("image/")) {
-      throw new Error("Lütfen bir görsel dosyası seç.");
-    }
-    if (image.size > 20 * 1024 * 1024) {
-      throw new Error("Görsel dosyası 20 MB sınırını aşıyor.");
-    }
-    writeTerminal(`OCR başlatılıyor: ${image.name}`);
-
-    bitmap = await createImageBitmap(image);
-    const { width, height } = bitmap;
-    const iconMode = isIconImage(width, height);
-    const scale = iconMode ? Math.min(1, 720 / Math.max(width, height)) : 1;
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(width * scale));
-    canvas.height = Math.max(1, Math.round(height * scale));
-    const context = canvas.getContext("2d", { willReadFrequently: true });
-    if (!context) throw new Error("Görsel analizi için Canvas 2D kullanılamıyor.");
-    context.fillStyle = "#ffffff";
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-    const imagePixels = context.getImageData(0, 0, canvas.width, canvas.height);
-
-    const minimumConfidence = 82;
-    let recognizedLines = [];
-    let recognizedWords = [];
-    try {
-      writeTerminal("Yerel PaddleOCR motoru hazırlanıyor; ilk kullanımda model dosyaları indirilir.");
-      const { INLINED_ORT_VERSION, PaddleOCR } = await import("@uzen/paddleocr-js");
-      if (!INLINED_ORT_VERSION) {
-        throw new Error("PaddleOCR does not expose its ONNX Runtime version.");
-      }
-      const ocr = await PaddleOCR.create({
-        lang: "tr",
-        ocrVersion: "PP-OCRv6",
-        worker: true,
-        ortOptions: {
-          backend: "wasm",
-          numThreads: 1,
-          wasmPaths: `https://cdn.jsdelivr.net/npm/onnxruntime-web@${INLINED_ORT_VERSION}/dist/`
-        }
-      });
-      try {
-        const result = await ocr.predict(image);
-        recognizedLines = filterReliableOcrLines(
-          normalizePaddleOcrItems(result.items),
-          minimumConfidence
-        );
-      } finally {
-        await ocr.dispose();
-      }
-      if (recognizedLines.length) {
-        writeTerminal(`PaddleOCR ${recognizedLines.length} güvenilir metin satırı buldu.`);
-      }
-    } catch (error) {
-      writeTerminal(`PaddleOCR kullanılamadı: ${error.message}; Tesseract ile devam ediliyor.`);
-    }
-
-    if (!recognizedLines.length) {
-      const { createWorker } = await import("tesseract.js");
-      let lastStatus = "";
-      worker = await createWorker("tur+eng", 1, {
-        logger: ({ status }) => {
-          if (status && status !== lastStatus) {
-            lastStatus = status;
-            writeTerminal(`OCR: ${status}`);
-          }
-        }
-      });
-      const { data } = await worker.recognize(image, {}, { blocks: true });
-      recognizedLines = (data.blocks || []).flatMap(block =>
-        (block.paragraphs || []).flatMap(paragraph => paragraph.lines || [])
-      );
-      recognizedWords = data.words?.length
-        ? data.words
-        : recognizedLines.flatMap(line => line.words || []);
-    }
-
-    const lines = recognizedWords.length
-      ? clusterOcrWords(recognizedWords, minimumConfidence, imagePixels)
-      : filterReliableOcrLines(recognizedLines, minimumConfidence);
-    const maskBoxes = recognizedWords.length
-      ? filterReliableOcrWords(recognizedWords, minimumConfidence)
-      : lines;
-    if (!lines.length) writeTerminal("Güvenilir metin bulunamadı; yalnızca görsel katmanları oluşturuluyor.");
-
-    const imageAnalysis = analyzeImagePixels(
-      imagePixels,
-      width,
-      height,
-      [...maskBoxes, ...lines],
-      { vectorArtwork: true }
-    );
-    imageAnalysis.useVectorArtwork = true;
-    let vectorOmitted = false;
-    if (iconMode) {
-      writeTerminal("İkon modu: grafik katmanı vektörleştiriliyor...");
-      const { potrace } = await loadPotraceWasm();
-      const vectorInput = maskOcrTextForVector(imagePixels, maskBoxes, imageAnalysis.textStyles, width, height);
-      const potraceCanvas = preparePotraceCanvas(vectorInput);
-      const vectorSvg = await traceImageSvg(potrace, potraceCanvas);
-      vectorOmitted = vectorSvg.length > 1_500_000;
-      if (vectorOmitted) {
-        imageAnalysis.artworkFallback = canvas.toDataURL("image/png");
-      } else {
-        imageAnalysis.vectorSvg = vectorSvg;
-      }
-    } else {
-      writeTerminal("Ekran görüntüsü modu: renkli arka plan ve metin katmanları korunuyor...");
-      const imageWithoutText = maskOcrTextForVector(imagePixels, maskBoxes, imageAnalysis.textStyles, width, height);
-      const output = context.createImageData(canvas.width, canvas.height);
-      output.data.set(imageWithoutText.data);
-      context.putImageData(output, 0, 0);
-      imageAnalysis.photoBase = canvas.toDataURL("image/png");
-    }
-    const file = {
-      name: "index.html",
-      language: "HTML",
-      content: buildImageHtml(lines, width, height, imageAnalysis)
-    };
+    writeTerminal("Fotoğraf işleniyor: " + (list.map(file => file.name).join(", ") || "görsel bulunamadı"));
+    const { html, count, failures } = await buildPhotoPageHtml(list);
+    const file = { name: "index.html", language: "HTML", content: html };
     addFilesToWorkspace([file]);
     openFile(file.name);
     setPreviewDocument(buildPreview());
-    writeTerminal(`Görselden ${lines.length} güvenilir metin bloğu çıkarıldı; index.html önizlemede açıldı.`);
-    if (vectorOmitted) writeTerminal("SVG boyut sınırını aştı; kareli katmanlar yerine görselin tek parça PNG yedeği kullanıldı.");
+    writeTerminal(count + " fotoğraf tek dosyalık HTML sayfasına dönüştürüldü; index.html önizlemede açıldı.");
+    if (failures.length) writeTerminal("Atlanan dosyalar: " + failures.join(" · "));
   } catch (error) {
-    writeTerminal(`Görselden HTML üretilemedi: ${error.message}`);
+    writeTerminal("Fotoğraftan HTML üretilemedi: " + error.message);
   } finally {
-    bitmap?.close();
-    if (worker) {
-      try {
-        await worker.terminate();
-      } catch (error) {
-        writeTerminal(`OCR worker kapatılamadı: ${error.message}`);
-      }
-    }
     el.imageToHtmlButton.disabled = false;
     el.imageToHtmlButton.removeAttribute("aria-busy");
   }
@@ -1881,7 +1729,6 @@ document.querySelector("#fullscreenPreview").addEventListener("click", () => {
 document.addEventListener("keydown", event => {
   if (event.key === "Escape") {
     if (handlePreviewEscape(el.previewFrame === document.activeElement)) return;
-    closePhotoHtmlModal();
     closeProjectModal();
     closeDeleteConfirmation();
     closeEnvironmentModal();
@@ -1893,38 +1740,8 @@ window.addEventListener("message", event => {
   handlePreviewEscape(true);
 });
 
-const photoHtmlModal = document.querySelector("#photoHtmlModal");
-const photoHtmlFrame = document.querySelector("#photoHtmlFrame");
-function closePhotoHtmlModal() {
-  photoHtmlModal.classList.remove("open");
-  photoHtmlModal.setAttribute("aria-hidden", "true");
-}
-
 document.querySelector("#imageToHtmlButton").addEventListener("click", () => {
-  photoHtmlModal.classList.add("open");
-  photoHtmlModal.setAttribute("aria-hidden", "false");
-});
-document.querySelector("#closePhotoHtmlModal").addEventListener("click", closePhotoHtmlModal);
-photoHtmlModal.addEventListener("click", event => {
-  if (event.target === photoHtmlModal) closePhotoHtmlModal();
-});
-document.querySelector("#photoHtmlOcrButton").addEventListener("click", () => {
-  closePhotoHtmlModal();
   el.imageToHtmlInput.click();
-});
-window.addEventListener("message", event => {
-  if (
-    event.source !== photoHtmlFrame.contentWindow ||
-    event.data?.type !== "coderun:photo-html" ||
-    typeof event.data.html !== "string"
-  ) return;
-
-  const file = { name: "index.html", language: "HTML", content: event.data.html };
-  addFilesToWorkspace([file]);
-  openFile(file.name);
-  setPreviewDocument(buildPreview());
-  closePhotoHtmlModal();
-  writeTerminal("Fotoğraftan oluşturulan HTML index.html dosyasına aktarıldı.");
 });
 
 document.querySelector("#terminalClose").addEventListener("click", () => {
@@ -1935,8 +1752,8 @@ document.querySelector("#terminalClose").addEventListener("click", () => {
 document.querySelector("#openFilesButton").addEventListener("click", () => document.querySelector("#fileInput").click());
 document.querySelector("#openZipButton").addEventListener("click", () => document.querySelector("#zipInput").click());
 el.imageToHtmlInput.addEventListener("change", async event => {
-  const image = event.target.files?.[0];
-  if (image) await generateHtmlFromImage(image);
+  const images = [...(event.target.files || [])];
+  if (images.length) await generateHtmlFromImage(images);
   event.target.value = "";
 });
 

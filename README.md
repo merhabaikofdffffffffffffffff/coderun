@@ -89,19 +89,15 @@ file. If Vitest is not already a project dependency, CodeRun installs it into
 the WebContainer without adding it to `package.json`. Tests execute project
 code, so run them only for ZIPs you trust.
 
-Use **Resim Yükle** to analyze image pixels in a browser canvas and run
-Tesseract.js OCR, then create a single `index.html` with embedded CSS. Images
-up to 320×320 use 8x binary preprocessing and Potrace WASM for smooth,
-single-color icon vectors; tiny foreground specks are removed. Larger images
-retain their original resolution and colors in a PNG base layer, with OCR text
-overlaid as editable HTML. Recognized word boxes are grouped by their spacing
-and erased with a 4px local-background margin before the overlay is added.
-Icon OCR requires 85% confidence; screenshot OCR uses 70%. Single-character
-and symbol-only results are ignored. Tesseract.js and Potrace WASM are loaded
-on demand; the first OCR request also downloads Turkish and English recognition
-data. The result is a browser-side visual approximation; arbitrary screenshots
-cannot be converted to perfectly equivalent editable HTML by OCR and pixel
-heuristics alone.
+Use **Resim Yükle** to turn photos into a finished page instantly: pick up to
+eight images and CodeRun builds a single self-contained `index.html` with
+embedded CSS, then opens it in the preview. The generator works entirely in the
+browser canvas: every photo is downscaled to a sensible size, compressed to a
+JPEG data URL, and the page palette (accent, paper, tint, ink) is sampled from
+the first photo. The layout adapts to the number of photos — a single framed
+print, a two-panel spread, a 2×2 plate grid, or a three-column masonry wall.
+Pages stay image-only: no OCR, no placeholder copy, no network requests, and no
+external scripts.
 
 Codicons are from Microsoft Visual Studio Code and are licensed under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
