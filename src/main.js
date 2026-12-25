@@ -9,6 +9,7 @@ import DOMPurify from "dompurify";
 import CodeEditor from "./code-editor.jsx";
 import { formatCode } from "./formatting.js";
 import { resolveProjectPath } from "./project-preview.js";
+import { uniqueFileName } from "./file-naming.js";
 import "@vscode/codicons/dist/codicon.css";
 import "@xterm/xterm/css/xterm.css";
 import "./styles.css";
@@ -2136,11 +2137,12 @@ document.querySelector("#newFileButton").addEventListener("click", () => {
     writeTerminal("Geçersiz dosya yolu.");
     return;
   }
-  if (getFile(name)) return openFile(name);
-  const file = { name, language: extensionLanguage(name), content: "" };
+  const uniqueName = uniqueFileName(name, state.files.map(file => file.name));
+  const file = { name: uniqueName, language: extensionLanguage(uniqueName), content: "" };
   state.files.push(file);
   scheduleWebContainerFileSync(file);
-  openFile(name);
+  openFile(uniqueName);
+  if (uniqueName !== name) writeTerminal(`"${name}" zaten vardı; yeni dosya "${uniqueName}" olarak oluşturuldu.`);
 });
 
 extensionManager = initExtensions({
