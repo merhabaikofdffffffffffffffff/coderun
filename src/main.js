@@ -2259,3 +2259,4 @@ advancedTools = initAdvancedTools({
     });
   }
 });
+advancedTools.setModel(monacoEditor?.getModel());

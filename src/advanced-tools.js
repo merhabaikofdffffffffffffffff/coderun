@@ -27,7 +27,7 @@ export function initAdvancedTools({getEditor,getMonaco,getFiles,getActiveFile,on
   toolbar.innerHTML=`
     <button data-action="minimap" aria-pressed="true" title="Minimap">Minimap</button>
     <button data-action="split" aria-pressed="false" title="Bölünmüş editör">Bölünmüş editör</button>
-    <button data-action="debug" aria-pressed="false" title="Breakpoint modunu aç/kapat">Breakpoint</button>
+    <button data-action="debug" aria-pressed="false" title="JavaScript debugger: F12 ile değişkenleri incele, F10/F11 ile adımla">JS Debugger</button>
     <select data-action="theme" aria-label="Editör teması"><option value="vs-dark">Dark tema</option><option value="vs">Açık tema</option><option value="hc-black">Yüksek kontrast</option><option value="dracula">Dracula</option><option value="monokai">Monokai</option></select>
     <button data-action="github">GitHub</button>
     <button data-action="terminal">+ Terminal</button>
@@ -89,6 +89,7 @@ export function initAdvancedTools({getEditor,getMonaco,getFiles,getActiveFile,on
     if(action==="debug"){
       debugMode=!debugMode;button.setAttribute("aria-pressed",String(debugMode));
       getEditor()?.updateOptions({glyphMargin:debugMode});
+      renderBreakpoints();
       onTerminal(debugMode?"JavaScript breakpoint modu açık. Kırmızı noktaları koy, ardından Önizlemeyi çalıştır. Tarayıcı geliştirici araçları açıkken kod duraklar; F10/F11 ile adımla, Scope/Console ile değişkenleri incele.":"Breakpoint modu kapalı.");
     }
     if(action==="github")github.classList.add("open");
