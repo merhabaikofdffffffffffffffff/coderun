@@ -234,6 +234,7 @@ const editorRoot = createRoot(el.monacoMount);
 let monacoEditor;
 let monaco;
 let advancedTools;
+let previewRefreshTimer;
 let editorTheme = "vs-dark";
 let editorWordWrap = "off";
 let editorAutoClosing = false;
@@ -543,6 +544,7 @@ function renderEditor() {
         el.editor.value = value;
         el.editor.dispatchEvent(new Event("input"));
         scheduleWebContainerFileSync(active);
+        schedulePreviewRefresh();
         save();
     },
     onMount: (editor, monacoApi) => {
@@ -1053,6 +1055,7 @@ function openFile(name) {
   renderEditor();
   renderFiles();
   renderTabs();
+  schedulePreviewRefresh();
   save();
 }
 
@@ -1089,6 +1092,7 @@ el.editor.addEventListener("input", () => {
     }
     monacoEditor.focus();
   }
+  schedulePreviewRefresh();
   save();
 });
 
@@ -1326,10 +1330,10 @@ function buildPreview() {
     : state.files.filter(file => !file.projectArchive);
   const htmlFile = active?.language === "HTML" ? active
     : previewFiles.find(file => /(^|\/)index\.html$/i.test(file.name));
-  const safeJs = code => code.replace(/<\/script/gi, "<\\/script");
+  const safeJs = (code, fileName) => (advancedTools?.instrumentSource(fileName, code) ?? code).replace(/<\/script/gi, "<\\/script");
   const environmentScript = previewEnvironmentScript();
   const tensorflowPreviewScript = '<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js" crossorigin="anonymous"><\/script>';
-  if (active?.language === "JavaScript" && !htmlFile) return `${environmentScript}${tensorflowPreviewScript}${consoleBridge}${previewEscapeBridge}<script>${safeJs(active.content)}<\/script>`;
+  if (active?.language === "JavaScript" && !htmlFile) return `${environmentScript}${tensorflowPreviewScript}${consoleBridge}${previewEscapeBridge}<script>${safeJs(active.content, active.name)}<\/script>`;
   if (htmlFile) {
     const dir = htmlFile.name.includes("/") ? htmlFile.name.slice(0, htmlFile.name.lastIndexOf("/") + 1) : "";
     const find = ref => {
@@ -1352,7 +1356,7 @@ function buildPreview() {
       .replace(/<script\b[^>]*?src=["']([^"']+\.js)["'][^>]*>\s*<\/script>/gi, (tag, ref) => {
         const script = find(ref);
         return script && !script.binary
-          ? `<script${/type=["']module/i.test(tag) ? ' type="module"' : ""}>${safeJs(script.content)}<\/script>`
+          ? `<script${/type=["']module/i.test(tag) ? ' type="module"' : ""}>${safeJs(script.content, script.name)}<\/script>`
           : tag;
       })
       .replace(/<style\b([^>]*)>([\s\S]*?)<\/style>/gi, (tag, attributes, css) =>
@@ -1389,6 +1393,13 @@ function showPreviewStatus(message, detail = "BY: CodeRun") {
 function setPreviewDocument(content) {
   el.previewFrame.removeAttribute("src");
   el.previewFrame.srcdoc = content;
+}
+
+function schedulePreviewRefresh(delay = 320) {
+  window.clearTimeout(previewRefreshTimer);
+  previewRefreshTimer = window.setTimeout(() => {
+    if (el.previewFrame) setPreviewDocument(buildPreview());
+  }, delay);
 }
 
 async function generateHtmlFromImage(files) {
@@ -2214,6 +2225,13 @@ advancedTools = initAdvancedTools({
   onTerminal: message => { showTerminal(); writeTerminal(message); },
   refreshPreview: () => setPreviewDocument(buildPreview()),
   onOpenFile: openFile,
+  onThemeChange: theme => {
+    editorTheme = theme;
+    const themeName = theme === "light" ? "vs"
+      : theme === "dracula" || theme === "monokai" ? `coderun-${theme}`
+      : theme;
+    monaco?.editor.setTheme(themeName);
+  },
   startTerminal: async term => {
     const instance = await getWebContainer();
     if (!webcontainerWorkspaceMounted) {

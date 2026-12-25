@@ -1,5 +1,6 @@
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
+import { instrumentJavaScript } from "./debugging.js";
 const STYLE = `
 .cr-advanced-toolbar{display:flex;align-items:center;gap:5px;flex-wrap:wrap;padding:5px 8px;background:#0b0d10;border-bottom:1px solid #252a32}
 .cr-advanced-toolbar button,.cr-advanced-toolbar select{height:27px;border:1px solid #303640;border-radius:5px;background:#171a20;color:#cbd1db;padding:0 8px;font-size:11px}
@@ -16,7 +17,7 @@ const STYLE = `
 .editor-pane:has(.cr-advanced-toolbar){grid-template-rows:44px 36px minmax(200px,1fr) 150px}.terminal:has(.cr-terminal-tabs) .terminal-output{height:calc(100% - 69px)}
 .cr-terminal-tabs{display:flex;gap:4px;padding:4px 8px;background:#0d0f13;border-bottom:1px solid #252a32}.cr-terminal-tabs button{border:0;border-radius:4px;background:#191d24;color:#aeb7c4;padding:4px 9px;font-size:11px}.cr-terminal-tabs button.active{background:#303a2a;color:#b7f36a}
 `;
-export function initAdvancedTools({getEditor,getMonaco,getFiles,getActiveFile,onTerminal,refreshPreview,onOpenFile,startTerminal}) {
+export function initAdvancedTools({getEditor,getMonaco,getFiles,getActiveFile,onTerminal,refreshPreview,onOpenFile,startTerminal,onThemeChange}) {
   const style=document.createElement("style");style.textContent=STYLE;document.head.append(style);
   const top=document.querySelector(".top-actions");
   const editorPane=document.querySelector(".editor-pane");
@@ -60,17 +61,21 @@ export function initAdvancedTools({getEditor,getMonaco,getFiles,getActiveFile,on
     }
     splitEditors[1].revealLineInCenter(Math.max(1,getEditor()?.getPosition()?.lineNumber||1));
   }
-  function setModel(model){activeModel=model;getEditor()?.updateOptions({minimap:{enabled:minimap}});attachBreakpointHandler();if(split.classList.contains("open"))createSplit(model);}
+  function setModel(model){
+    activeModel=model;
+    getEditor()?.updateOptions({minimap:{enabled:minimap},glyphMargin:debugMode});
+    attachBreakpointHandler();
+    renderBreakpoints();
+    if(split.classList.contains("open"))createSplit(model);
+  }
   function setMinimap(value){minimap=value;getEditor()?.updateOptions({minimap:{enabled:value}});toolbar.querySelector('[data-action="minimap"]').setAttribute("aria-pressed",String(value));}
   function setTheme(value){
-    const api=getMonaco();if(!api)return;
-    if(value==="dracula"||value==="monokai"){
-      const dracula=value==="dracula";
-      api.editor.defineTheme("cr-"+value,{base:"vs-dark",inherit:true,rules:[],colors:{"editor.background":dracula?"#282a36":"#272822","editor.foreground":dracula?"#f8f8f2":"#f8f8f2"}});
-      api.editor.setTheme("cr-"+value);
-    }else api.editor.setTheme(value);
+    if(typeof onThemeChange==="function")onThemeChange(value);
+    else getMonaco()?.editor.setTheme(value);
+    toolbar.querySelector('[data-action="theme"]').value=value;
     splitEditors.forEach(e=>e.updateOptions({}));
   }
+
   toolbar.addEventListener("click",async event=>{
     const button=event.target.closest("button[data-action]");if(!button)return;
     const action=button.dataset.action;
@@ -84,17 +89,26 @@ export function initAdvancedTools({getEditor,getMonaco,getFiles,getActiveFile,on
     if(action==="debug"){
       debugMode=!debugMode;button.setAttribute("aria-pressed",String(debugMode));
       getEditor()?.updateOptions({glyphMargin:debugMode});
-      onTerminal(debugMode?"Breakpoint modu açık. Editörün sol kenarına tıklayarak breakpoint ekle/sil.":"Breakpoint modu kapalı.");
+      onTerminal(debugMode?"JavaScript breakpoint modu açık. Kırmızı noktaları koy, ardından Önizlemeyi çalıştır. Tarayıcı geliştirici araçları açıkken kod duraklar; F10/F11 ile adımla, Scope/Console ile değişkenleri incele.":"Breakpoint modu kapalı.");
     }
     if(action==="github")github.classList.add("open");
     if(action==="terminal")addTerminal();
   });
   toolbar.querySelector('[data-action="theme"]').addEventListener("change",e=>setTheme(e.target.value));
   let terminalNumber=0;
+  let mainTerminalTab;
   function addTerminal(){
     const host=document.querySelector("#terminalOutput");if(!host)return;
     let tabs=document.querySelector(".cr-terminal-tabs");
-    if(!tabs){tabs=document.createElement("div");tabs.className="cr-terminal-tabs";host.before(tabs);}
+    if(!tabs){
+      tabs=document.createElement("div");tabs.className="cr-terminal-tabs";host.before(tabs);
+      mainTerminalTab=document.createElement("button");mainTerminalTab.textContent="Ana Terminal";mainTerminalTab.classList.add("active");tabs.append(mainTerminalTab);
+      mainTerminalTab.addEventListener("click",()=>{
+        [...tabs.children].forEach(x=>x.classList.toggle("active",x===mainTerminalTab));
+        host.style.display="";
+        document.querySelectorAll("[data-cr-terminal-pane]").forEach(x=>x.style.display="none");
+      });
+    }
     const tab=document.createElement("button");tab.textContent="Terminal "+(++terminalNumber);tabs.append(tab);
     const pane=document.createElement("div");pane.dataset.crTerminalPane="true";
     pane.style.cssText="height:100%;min-height:90px;display:none;background:#090a0c;";
@@ -108,29 +122,47 @@ export function initAdvancedTools({getEditor,getMonaco,getFiles,getActiveFile,on
       pane.style.display="block";fit.fit();term.focus();
     };
     tab.addEventListener("click",activate);
-    const resize=new ResizeObserver(()=>fit.fit());resize.observe(pane);
+    const resize=new ResizeObserver(()=>{if(pane.style.display!=="none")fit.fit();});resize.observe(pane);
     activate();
     term.writeln("CodeRun terminal "+terminalNumber);
     if(typeof startTerminal==="function"){
-      Promise.resolve(startTerminal(term)).catch(error=>term.writeln("\r\nTerminal başlatılamadı: "+error.message));
+      Promise.resolve(startTerminal(term)).catch(error=>term.writeln("\\r\\nTerminal başlatılamadı: "+error.message));
     }else term.writeln("Node.js terminal bağlantısı kullanılamıyor.");
   }
 
   const editorHost=document.querySelector("#monacoMount");
   editorHost?.addEventListener("click",()=>{});
+  function breakpointKey(){
+    return getActiveFile()?.name || getEditor()?.getModel()?.uri?.toString() || "";
+  }
+  function renderBreakpoints(){
+    const editor=getEditor(),model=editor?.getModel(),api=getMonaco();
+    if(!editor||!model||!api)return;
+    const set=breakpoints.get(breakpointKey())||new Set();
+    editor.__crBreakDecorations=editor.deltaDecorations(editor.__crBreakDecorations||[],[...set].map(line=>({
+      range:new api.Range(line,1,line,1),
+      options:{isWholeLine:false,glyphMarginClassName:"cr-breakpoint-glyph",glyphMarginHoverMessage:{value:"Breakpoint · çalıştırınca tarayıcı debugger'ı duraklatır"}}
+    })));
+  }
   function attachBreakpointHandler(){
     const editor=getEditor();if(!editor||editor.__crBreakpointHandler)return;
     editor.__crBreakpointHandler=true;
     editor.onMouseDown(e=>{
       if(!debugMode||e.target.type!==getMonaco()?.editor.MouseTargetType.GUTTER_GLYPH_MARGIN)return;
       const line=e.target.position?.lineNumber;if(!line)return;
-      const model=editor.getModel();const key=model.uri.toString();
+      const key=breakpointKey();
       const set=breakpoints.get(key)||new Set();
       set.has(line)?set.delete(line):set.add(line);breakpoints.set(key,set);
-      editor.__crBreakDecorations=editor.deltaDecorations(editor.__crBreakDecorations||[],[...set].map(n=>({range:new (getMonaco().Range)(n,1,n,1),options:{isWholeLine:false,glyphMarginClassName:"cr-breakpoint-glyph",glyphMarginHoverMessage:{value:"Breakpoint"}}})));
-      onTerminal((set.has(line)?"Breakpoint eklendi: ":"Breakpoint kaldırıldı: ")+line);
+      renderBreakpoints();
+      onTerminal((set.has(line)?"Breakpoint eklendi: ":"Breakpoint kaldırıldı: ")+key+":"+line);
     });
+    editor.onDidChangeModel(()=>renderBreakpoints());
   }
+  function instrumentSource(fileName,source){
+    const lines=breakpoints.get(fileName);
+    return instrumentJavaScript(source,lines?[...lines]:[]);
+  }
+
   const observer=new MutationObserver(()=>attachBreakpointHandler());observer.observe(editorHost,{childList:true,subtree:true});
   async function githubAction(action){
     const input=k=>$('[data-git="'+k+'"]',github)?.value.trim()||"";
@@ -193,5 +225,5 @@ export function initAdvancedTools({getEditor,getMonaco,getFiles,getActiveFile,on
     if(button.dataset.previewSize!=="desktop")frame.classList.add("preview-"+button.dataset.previewSize);
   }));
   setMinimap(true);
-  return {setModel,attachBreakpointHandler};
+  return {setModel,attachBreakpointHandler,instrumentSource};
 }
