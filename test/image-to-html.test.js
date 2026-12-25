@@ -22,6 +22,20 @@ describe("image OCR HTML generation", () => {
     expect(isIconImage(320, 321)).toBe(false);
   });
 
+  it("filters symbol-only, short consonant-only, numeric, and square icon OCR", () => {
+    const words = [
+      { text: "88", confidence: 99, bbox: { x0: 0, y0: 0, x1: 20, y1: 20 } },
+      { text: "→", confidence: 99, bbox: { x0: 30, y0: 0, x1: 50, y1: 20 } },
+      { text: "!@", confidence: 99, bbox: { x0: 55, y0: 0, x1: 75, y1: 20 } },
+      { text: "Mlk", confidence: 99, bbox: { x0: 60, y0: 0, x1: 80, y1: 20 } },
+      { text: "Home", confidence: 99, bbox: { x0: 90, y0: 0, x1: 114, y1: 20 } },
+      { text: "Mülk", confidence: 99, bbox: { x0: 120, y0: 0, x1: 150, y1: 20 } },
+      { text: "Şüphesiz", confidence: 99, bbox: { x0: 160, y0: 0, x1: 220, y1: 20 } }
+    ];
+
+    expect(filterReliableOcrWords(words).map(word => word.text)).toEqual(["Mülk", "Şüphesiz"]);
+  });
+
   it("embeds escaped text in a single HTML document and maps OCR boxes to percentages", () => {
     const html = buildImageHtml([
       { text: "Başlık <test>", confidence: 90, bbox: { x0: 100, y0: 50, x1: 300, y1: 90 } }
@@ -34,7 +48,7 @@ describe("image OCR HTML generation", () => {
     expect(html).not.toContain("Başlık <test>");
     expect(html).toContain("width: max-content; min-width: var(--w); max-width: calc(var(--w) + 4px);");
     expect(html).toContain("overflow: visible");
-    expect(html).toContain("height: var(--h); display: flex; align-items: center;");
+    expect(html).toContain("height: var(--h); display: flex; align-items: center; overflow: visible; background: transparent;");
     expect(html).toContain("font-size: var(--font-size)");
   });
 
@@ -391,28 +405,31 @@ describe("image OCR HTML generation", () => {
     expect(masked.data[11]).toBe(255);
   });
 
-  it("erases the whole padded OCR word box with its local background color", () => {
+  it("replaces only ink pixels using the modal color from the local border ring", () => {
     const width = 20;
     const height = 20;
     const data = new Uint8ClampedArray(width * height * 4);
     for (let offset = 0; offset < data.length; offset += 4) {
-      data.set([17, 17, 17, 255], offset);
+      data.set([238, 238, 238, 255], offset);
     }
-    const word = { confidence: 90, bbox: { x0: 8, y0: 8, x1: 10, y1: 10 } };
+    data.set([200, 200, 200, 255], (6 * width + 6) * 4);
+    data.set([20, 20, 20, 255], (9 * width + 9) * 4);
+    data.set([255, 0, 0, 255], (10 * width + 10) * 4);
+    const word = { confidence: 90, bbox: { x0: 8, y0: 8, x1: 12, y1: 12 } };
     const masked = maskOcrTextForVector(
       { width, height, data },
       [word],
-      new Map([[word, { background: "#eeeeee" }]]),
+      new Map([[word, { color: "#141414", background: "#eeeeee" }]]),
       width,
       height
     );
 
-    expect([...masked.data.slice(0, 4)])
+    expect([...masked.data.slice((9 * width + 9) * 4, (9 * width + 9) * 4 + 4)])
       .toEqual([238, 238, 238, 255]);
-    expect([...masked.data.slice((17 * width + 17) * 4, (17 * width + 17) * 4 + 4)])
-      .toEqual([238, 238, 238, 255]);
-    expect([...masked.data.slice((19 * width + 19) * 4, (19 * width + 19) * 4 + 4)])
-      .toEqual([238, 238, 238, 255]);
+    expect([...masked.data.slice((10 * width + 10) * 4, (10 * width + 10) * 4 + 4)])
+      .toEqual([255, 0, 0, 255]);
+    expect([...masked.data.slice((6 * width + 6) * 4, (6 * width + 6) * 4 + 4)])
+      .toEqual([200, 200, 200, 255]);
   });
 
   it("leaves low-confidence OCR pixels unmasked", () => {

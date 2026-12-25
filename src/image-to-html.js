@@ -40,6 +40,10 @@ function luminance(color) {
   return color[0] * 0.2126 + color[1] * 0.7152 + color[2] * 0.0722;
 }
 
+function saturation(color) {
+  return Math.max(...color) - Math.min(...color);
+}
+
 function detectGradientAxis(first, middle, last) {
   const firstDelta = middle.map((channel, index) => channel - first[index]);
   const secondDelta = last.map((channel, index) => channel - middle[index]);
@@ -60,6 +64,31 @@ function averageColor(pixels) {
     sum[2] + color[2]
   ], [0, 0, 0]);
   return total.map(channel => Math.round(channel / pixels.length));
+}
+
+function medianColor(pixels) {
+  if (!pixels.length) return [255, 255, 255];
+  return [0, 1, 2].map(channel => {
+    const values = pixels.map(color => color[channel]).sort((first, second) => first - second);
+    const middle = Math.floor(values.length / 2);
+    return values.length % 2
+      ? values[middle]
+      : Math.round((values[middle - 1] + values[middle]) / 2);
+  });
+}
+
+function followsInkColorRamp(color, background, ink) {
+  const ramp = ink.map((channel, index) => channel - background[index]);
+  const sample = color.map((channel, index) => channel - background[index]);
+  const rampLengthSquared = ramp.reduce((sum, channel) => sum + channel ** 2, 0);
+  if (rampLengthSquared === 0) return false;
+  const projection = sample.reduce((sum, channel, index) => sum + channel * ramp[index], 0) /
+    rampLengthSquared;
+  if (projection < 0.06 || projection > 1.25) return false;
+  const residual = Math.sqrt(sample.reduce((sum, channel, index) =>
+    sum + (channel - ramp[index] * projection) ** 2, 0
+  ));
+  return residual <= Math.max(14, Math.sqrt(rampLengthSquared) * 0.18);
 }
 
 function pixelAt(data, width, x, y) {
@@ -203,7 +232,10 @@ function estimateTextStyle(data, width, height, line, sourceWidth, sourceHeight)
       ? [24, 32, 48]
       : [245, 247, 250];
   if (dominantInk && colorDistance(inkColor, localBackground) < 65 && inkSamples.length) {
-    inkSamples.sort((first, second) => luminance(first) - luminance(second));
+    inkSamples.sort((first, second) =>
+      (luminance(first) - saturation(first) * 0.25) -
+      (luminance(second) - saturation(second) * 0.25)
+    );
     const darkestSamples = inkSamples.slice(0, Math.max(1, Math.ceil(inkSamples.length * 0.2)));
     inkColor = averageColor(darkestSamples);
   }
@@ -564,17 +596,17 @@ function isOcrWordOrConnector(text) {
 }
 
 function isIconLikeOcrText(text, bbox) {
-  if (/^[0-9]+$/.test(text)) return true;
-  const lettersOrDigitsOnly = /^[a-zA-ZçğıöşüÇĞİÖŞÜ0-9]+$/.test(text);
+  if (/^[\p{N}\p{P}\p{S}\p{Z}_]+$/u.test(text) && !/^[/&+-]$/.test(text)) return true;
+  const lettersOrDigitsOnly = /^[\p{L}\p{N}]+$/u.test(text);
   if (
     lettersOrDigitsOnly &&
     text.length <= 4 &&
     !/[aeıioöuüAEIİOÖUÜ]/.test(text)
   ) return true;
 
-  if (bbox && /[a-zA-ZçğıöşüÇĞİÖŞÜ0-9]/.test(text)) {
+  if (bbox && /[\p{L}\p{N}]/u.test(text)) {
     const boxHeight = bbox.y1 - bbox.y0;
-    if (boxHeight <= 0 || (bbox.x1 - bbox.x0) / boxHeight < 1.3) return true;
+    if (boxHeight <= 0 || (bbox.x1 - bbox.x0) / boxHeight < 1.25) return true;
   }
   return false;
 }
@@ -743,23 +775,52 @@ export function maskOcrTextForVector(imageData, lines, textStyles, sourceWidth, 
   const data = new Uint8ClampedArray(imageData.data);
   for (const line of lines) {
     if (!Number.isFinite(line.confidence) || line.confidence < 82) continue;
-    const style = textStyles.get(line);
-    const background = parseHexColor(style?.background);
-    if (!line.bbox || !background) continue;
+    if (!line.bbox) continue;
+    const style = textStyles?.get(line);
     const scaleX = width / sourceWidth;
     const scaleY = height / sourceHeight;
-    const x0 = bounded(Math.floor((line.bbox.x0 - 10) * scaleX), width);
-    const y0 = bounded(Math.floor((line.bbox.y0 - 10) * scaleY), height);
-    const x1 = bounded(Math.ceil((line.bbox.x1 + 10) * scaleX), width);
-    const y1 = bounded(Math.ceil((line.bbox.y1 + 10) * scaleY), height);
+    const x0 = bounded(Math.floor(line.bbox.x0 * scaleX), width);
+    const y0 = bounded(Math.floor(line.bbox.y0 * scaleY), height);
+    const x1 = bounded(Math.ceil(line.bbox.x1 * scaleX), width);
+    const y1 = bounded(Math.ceil(line.bbox.y1 * scaleY), height);
+    if (x1 <= x0 || y1 <= y0) continue;
+
+    const ringColors = [];
+    for (let y = Math.max(0, y0 - 2); y < Math.min(height, y1 + 2); y++) {
+      for (let x = Math.max(0, x0 - 2); x < Math.min(width, x1 + 2); x++) {
+        if (x >= x0 && x < x1 && y >= y0 && y < y1) continue;
+        const offset = (y * width + x) * 4;
+        if (data[offset + 3] >= 128) {
+          ringColors.push([data[offset], data[offset + 1], data[offset + 2]]);
+        }
+      }
+    }
+    const ringBuckets = new Map();
+    for (const color of ringColors) {
+      const key = quantizedColor(...color);
+      const bucket = ringBuckets.get(key) || [];
+      bucket.push(color);
+      ringBuckets.set(key, bucket);
+    }
+    const modeColors = [...ringBuckets.values()].sort((first, second) => second.length - first.length)[0] || [];
+    const background = modeColors.length
+      ? medianColor(modeColors)
+      : parseHexColor(style?.background);
+    if (!background) continue;
+    const ink = parseHexColor(style?.color);
+    const inkContrast = ink ? colorDistance(ink, background) : 0;
+    const minimumInkDistance = ink ? Math.max(12, inkContrast * 0.08) : 48;
 
     for (let y = y0; y < y1; y++) {
       for (let x = x0; x < x1; x++) {
         const offset = (y * width + x) * 4;
+        const color = [data[offset], data[offset + 1], data[offset + 2]];
+        const backgroundDistance = colorDistance(color, background);
+        if (backgroundDistance < minimumInkDistance) continue;
+        if (ink ? !followsInkColorRamp(color, background, ink) : backgroundDistance < 48) continue;
         data[offset] = background[0];
         data[offset + 1] = background[1];
         data[offset + 2] = background[2];
-        data[offset + 3] = 255;
       }
     }
   }
@@ -1180,7 +1241,7 @@ export function buildImageHtml(lines, width, height, analysis = {}) {
     .photo-base { position: absolute; z-index: 1; inset: 0; width: 100%; height: 100%; object-fit: fill; pointer-events: none; }
     .color-region { position: absolute; z-index: 1; left: var(--x); top: var(--y); width: var(--w); height: var(--h); border-radius: var(--radius); background: var(--region-gradient, var(--region-color)); box-shadow: var(--region-shadow, none); }
     .visual-slice { position: absolute; z-index: 2; left: var(--x); top: var(--y); width: var(--w); height: var(--h); object-fit: fill; }
-    .text-block { position: absolute; z-index: 3; left: var(--x); top: var(--y); width: max-content; min-width: var(--w); max-width: calc(var(--w) + 4px); height: var(--h); display: flex; align-items: center; overflow: visible; color: var(--text-color); font-size: var(--font-size); font-weight: var(--font-weight); line-height: 1.15; white-space: nowrap; }
+    .text-block { position: absolute; z-index: 3; left: var(--x); top: var(--y); width: max-content; min-width: var(--w); max-width: calc(var(--w) + 4px); height: var(--h); display: flex; align-items: center; overflow: visible; background: transparent; color: var(--text-color); font-size: var(--font-size); font-weight: var(--font-weight); line-height: 1.15; white-space: nowrap; }
     .text-block.in-container { min-width: 0; max-width: var(--container-width); white-space: normal; overflow-wrap: break-word; }
     @media (max-width: 600px) { body { padding: 12px; } .page { min-height: calc(100vh - 24px); } }
   </style>
