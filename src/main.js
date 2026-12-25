@@ -994,6 +994,9 @@ function renderTabs() {
     </button>
   `).join("") + `
     <div class="editor-history-actions">
+      <button type="button" data-editor-action="copy" title="Kodu kopyala" aria-label="Kodu kopyala">
+        <svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h3"/></svg>
+      </button>
       <button type="button" data-editor-action="format" title="Kodu biçimlendir" aria-label="Kodu biçimlendir">
         <span class="codicon codicon-symbol-keyword" aria-hidden="true"></span>
       </button>
@@ -1013,6 +1016,17 @@ function renderTabs() {
         openFile(tab.dataset.file);
       }
     });
+  });
+  el.tabbar.querySelector("[data-editor-action='copy']")?.addEventListener("click", async () => {
+    const file = getFile(state.activeFile);
+    if (!file) return;
+    const code = monacoEditor?.getValue() ?? file.content ?? "";
+    try {
+      await navigator.clipboard.writeText(code);
+      writeTerminal(`"${file.name}" kodu panoya kopyalandı.`);
+    } catch (error) {
+      writeTerminal(`Kod panoya kopyalanamadı: ${error.message}`);
+    }
   });
   el.tabbar.querySelector("[data-editor-action='format']")?.addEventListener("click", formatCurrentFile);
   el.tabbar.querySelectorAll("[data-editor-history]").forEach(button => {
