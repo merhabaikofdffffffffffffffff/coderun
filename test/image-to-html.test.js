@@ -24,7 +24,7 @@ describe("image OCR HTML generation", () => {
 
   it("embeds escaped text in a single HTML document and maps OCR boxes to percentages", () => {
     const html = buildImageHtml([
-      { text: "Başlık <test>", bbox: { x0: 100, y0: 50, x1: 300, y1: 90 } }
+      { text: "Başlık <test>", confidence: 90, bbox: { x0: 100, y0: 50, x1: 300, y1: 90 } }
     ], 1000, 500);
 
     expect(html).toContain("<style>");
@@ -43,13 +43,35 @@ describe("image OCR HTML generation", () => {
     const height = 20;
     const imageWidth = 1000;
     const html = buildImageHtml([
-      { text, bbox: { x0: 0, y0: 0, x1: width, y1: height } }
+      { text, confidence: 90, bbox: { x0: 0, y0: 0, x1: width, y1: height } }
     ], imageWidth, 100);
     const fontSizeCqw = Number(html.match(/--font-size:([\d.]+)cqw/)?.[1]);
     const expectedFontSize = Math.min(height * 0.72, (width / text.length) * 1.65);
 
     expect(fontSizeCqw * imageWidth / 100).toBeCloseTo(expectedFontSize);
     expect(html).toContain("max-width: calc(var(--w) + 4px)");
+  });
+
+  it("shifts colliding same-row OCR text blocks to avoid overlap", () => {
+    const html = buildImageHtml([
+      { text: "Mülk", confidence: 90, bbox: { x0: 100, y0: 10, x1: 200, y1: 30 } },
+      { text: "ayeti", confidence: 90, bbox: { x0: 110, y0: 10, x1: 160, y1: 30 } }
+    ], 1000, 100);
+    const positions = [...html.matchAll(/class="text-block" style="--x:([\d.]+)%/g)]
+      .map(match => Number(match[1]));
+
+    expect(positions).toHaveLength(2);
+    expect(positions[0]).toBe(10);
+    expect(positions[1]).toBeGreaterThan(13);
+  });
+
+  it("does not render OCR text below 82 confidence", () => {
+    const html = buildImageHtml([
+      { text: "El yazısı", confidence: 81, bbox: { x0: 10, y0: 10, x1: 90, y1: 30 } }
+    ], 100, 50);
+
+    expect(html).not.toContain("El yazısı");
+    expect(html).not.toContain('class="text-block"');
   });
 
   it("creates an empty but valid canvas for images without recognized text", () => {
@@ -71,7 +93,7 @@ describe("image OCR HTML generation", () => {
         data.set([...pixel, 255], offset);
       }
     }
-    const line = { text: "Başlık", bbox: { x0: 30, y0: 28, x1: 70, y1: 46 } };
+    const line = { text: "Başlık", confidence: 90, bbox: { x0: 30, y0: 28, x1: 70, y1: 46 } };
     for (let y = 32; y < 40; y++) {
       for (const x of [39, 40, 48, 49, 58, 59]) {
         const offset = (y * width + x) * 4;
@@ -251,7 +273,7 @@ describe("image OCR HTML generation", () => {
   });
 
   it("replaces OCR foreground pixels with the local background for vector tracing", () => {
-    const line = { bbox: { x0: 1, y0: 0, x1: 2, y1: 1 } };
+    const line = { confidence: 90, bbox: { x0: 1, y0: 0, x1: 2, y1: 1 } };
     const imageData = {
       width: 3,
       height: 1,
@@ -282,7 +304,7 @@ describe("image OCR HTML generation", () => {
     for (let offset = 0; offset < data.length; offset += 4) {
       data.set([17, 17, 17, 255], offset);
     }
-    const word = { bbox: { x0: 8, y0: 8, x1: 10, y1: 10 } };
+    const word = { confidence: 90, bbox: { x0: 8, y0: 8, x1: 10, y1: 10 } };
     const masked = maskOcrTextForVector(
       { width, height, data },
       [word],
@@ -291,12 +313,30 @@ describe("image OCR HTML generation", () => {
       height
     );
 
-    expect([...masked.data.slice((4 * width + 4) * 4, (4 * width + 4) * 4 + 4)])
+    expect([...masked.data.slice(0, 4)])
       .toEqual([238, 238, 238, 255]);
     expect([...masked.data.slice((17 * width + 17) * 4, (17 * width + 17) * 4 + 4)])
       .toEqual([238, 238, 238, 255]);
-    expect([...masked.data.slice((18 * width + 18) * 4, (18 * width + 18) * 4 + 4)])
-      .toEqual([17, 17, 17, 255]);
+    expect([...masked.data.slice((19 * width + 19) * 4, (19 * width + 19) * 4 + 4)])
+      .toEqual([238, 238, 238, 255]);
+  });
+
+  it("leaves low-confidence OCR pixels unmasked", () => {
+    const line = { confidence: 81, bbox: { x0: 1, y0: 1, x1: 2, y1: 2 } };
+    const imageData = {
+      width: 3,
+      height: 3,
+      data: new Uint8ClampedArray(3 * 3 * 4).fill(17)
+    };
+    const masked = maskOcrTextForVector(
+      imageData,
+      [line],
+      new Map([[line, { background: "#eeeeee" }]]),
+      3,
+      3
+    );
+
+    expect([...masked.data]).toEqual([...imageData.data]);
   });
 
   it("snaps near-background and antialiased dark pixels to dominant colors", () => {
@@ -432,7 +472,7 @@ describe("image OCR HTML generation", () => {
   });
 
   it("keeps a full-color screenshot base while placing OCR text as live HTML", () => {
-    const line = { text: "Ara", bbox: { x0: 100, y0: 40, x1: 180, y1: 70 } };
+    const line = { text: "Ara", confidence: 90, bbox: { x0: 100, y0: 40, x1: 180, y1: 70 } };
     const html = buildImageHtml([line], 1280, 720, {
       useVectorArtwork: true,
       photoBase: "data:image/png;base64,AA==",

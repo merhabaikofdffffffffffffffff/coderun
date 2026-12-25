@@ -655,15 +655,16 @@ export function maskOcrTextForVector(imageData, lines, textStyles, sourceWidth, 
   const { width, height } = imageData;
   const data = new Uint8ClampedArray(imageData.data);
   for (const line of lines) {
+    if (!Number.isFinite(line.confidence) || line.confidence < 82) continue;
     const style = textStyles.get(line);
     const background = parseHexColor(style?.background);
     if (!line.bbox || !background) continue;
     const scaleX = width / sourceWidth;
     const scaleY = height / sourceHeight;
-    const x0 = bounded(Math.floor((line.bbox.x0 - 4) * scaleX), width);
-    const y0 = bounded(Math.floor((line.bbox.y0 - 4) * scaleY), height);
-    const x1 = bounded(Math.ceil((line.bbox.x1 + 8) * scaleX), width);
-    const y1 = bounded(Math.ceil((line.bbox.y1 + 8) * scaleY), height);
+    const x0 = bounded(Math.floor((line.bbox.x0 - 10) * scaleX), width);
+    const y0 = bounded(Math.floor((line.bbox.y0 - 10) * scaleY), height);
+    const x1 = bounded(Math.ceil((line.bbox.x1 + 10) * scaleX), width);
+    const y1 = bounded(Math.ceil((line.bbox.y1 + 10) * scaleY), height);
 
     for (let y = y0; y < y1; y++) {
       for (let x = x0; x < x1; x++) {
@@ -889,8 +890,15 @@ export function buildImageHtml(lines, width, height, analysis = {}) {
     .map(region =>
       `<div class="color-region detected-gradient" aria-hidden="true" style="--x:${region.x * 100}%;--y:${region.y * 100}%;--w:${region.width * 100}%;--h:${region.height * 100}%;--radius:0px;--region-gradient:linear-gradient(${region.gradient.direction},${region.gradient.from},${region.gradient.to})"></div>`
     );
-  const textBlocks = (analysis.artworkFallback ? [] : lines)
-    .filter(line => typeof line.text === "string" && line.text.trim() && line.bbox)
+  const textRows = [];
+  const textEntries = (analysis.artworkFallback ? [] : lines)
+    .filter(line =>
+      typeof line.text === "string" &&
+      line.text.trim() &&
+      line.bbox &&
+      Number.isFinite(line.confidence) &&
+      line.confidence >= 82
+    )
     .map(line => {
       const text = line.text.trim();
       const x = bounded(line.bbox.x0, imageWidth);
@@ -901,9 +909,52 @@ export function buildImageHtml(lines, width, height, analysis = {}) {
         blockHeight * 0.72,
         (blockWidth / Math.max(1, text.length)) * 1.65
       );
-      const fontSizeCqw = (fontSize / imageWidth) * 100;
-      const textStyle = analysis.textStyles?.get(line) || { color: "#172033", bold: false };
-      return `<span class="text-block" style="--x:${(x / imageWidth) * 100}%;--y:${(y / imageHeight) * 100}%;--w:${(blockWidth / imageWidth) * 100}%;--h:${(blockHeight / imageHeight) * 100}%;--font-size:${fontSizeCqw}cqw;--text-color:${textStyle.color};--font-weight:${textStyle.bold ? 700 : 400}">${escapeHtml(text)}</span>`;
+      return { line, text, x, y, blockWidth, blockHeight, fontSize };
+    });
+  textEntries.sort((first, second) =>
+    (first.y + first.blockHeight / 2) - (second.y + second.blockHeight / 2) ||
+    first.x - second.x
+  );
+  for (const entry of textEntries) {
+    const centerY = entry.y + entry.blockHeight / 2;
+    const row = textRows.find(candidate =>
+      Math.abs(centerY - candidate.centerY) <=
+      Math.max(entry.blockHeight, candidate.height) * 0.65
+    );
+    if (row) {
+      row.entries.push(entry);
+      row.top = Math.min(row.top, entry.y);
+      row.bottom = Math.max(row.bottom, entry.y + entry.blockHeight);
+      row.centerY = (row.top + row.bottom) / 2;
+      row.height = row.bottom - row.top;
+    } else {
+      textRows.push({
+        entries: [entry],
+        top: entry.y,
+        bottom: entry.y + entry.blockHeight,
+        centerY,
+        height: entry.blockHeight
+      });
+    }
+  }
+  const textBlocks = textRows
+    .sort((first, second) => first.centerY - second.centerY)
+    .flatMap(row => {
+      row.entries.sort((first, second) => first.x - second.x);
+      let previousRight = -Infinity;
+      return row.entries.map(entry => {
+        const x = Math.max(entry.x, previousRight + (Number.isFinite(previousRight) ? 6 : 0));
+        const availableWidth = Math.max(0, imageWidth - x);
+        const fontSize = Math.min(
+          entry.fontSize,
+          availableWidth / (Math.max(1, entry.text.length) * 0.58)
+        );
+        const fontSizeCqw = (fontSize / imageWidth) * 100;
+        const estimatedWidth = entry.text.length * fontSize * 0.58;
+        previousRight = x + estimatedWidth;
+        const textStyle = analysis.textStyles?.get(entry.line) || { color: "#172033", bold: false };
+        return `<span class="text-block" style="--x:${(x / imageWidth) * 100}%;--y:${(entry.y / imageHeight) * 100}%;--w:${(entry.blockWidth / imageWidth) * 100}%;--h:${(entry.blockHeight / imageHeight) * 100}%;--font-size:${fontSizeCqw}cqw;--text-color:${textStyle.color};--font-weight:${textStyle.bold ? 700 : 400}">${escapeHtml(entry.text)}</span>`;
+      });
     });
 
   return `<!doctype html>

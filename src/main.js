@@ -1432,7 +1432,7 @@ async function generateHtmlFromImage(image) {
 
     const { createWorker } = await import("tesseract.js");
     let lastStatus = "";
-    worker = await createWorker(["tur", "eng"], 1, {
+    worker = await createWorker("tur+eng", 1, {
       logger: ({ status }) => {
         if (status && status !== lastStatus) {
           lastStatus = status;
@@ -1447,7 +1447,7 @@ async function generateHtmlFromImage(image) {
     const recognizedWords = data.words?.length
       ? data.words
       : recognizedLines.flatMap(line => line.words || []);
-    const minimumConfidence = iconMode ? 85 : 70;
+    const minimumConfidence = 82;
     const lines = recognizedWords.length
       ? clusterOcrWords(recognizedWords, minimumConfidence)
       : filterReliableOcrLines(recognizedLines, minimumConfidence);
