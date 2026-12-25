@@ -739,3 +739,7 @@ button { color: inherit; cursor: pointer; }
   padding: 10px 20px 18px;
 }
 .project-dialog-footer .run-button { min-height: 36px; }
+
+.preview-size-controls{display:flex;gap:4px;margin-left:10px}.preview-size-controls button{height:24px;padding:0 7px;border:1px solid #30343c;border-radius:5px;background:#111318;color:#aeb3bd;font-size:10px}.preview-size-controls button.active{color:#a7ef45;border-color:#526b32}
+#previewFrame.preview-tablet{width:768px;max-width:100%;justify-self:center;border-inline:1px solid #ddd}#previewFrame.preview-mobile{width:390px;max-width:100%;justify-self:center;border-inline:1px solid #ddd}
+.source-control-modal{position:fixed;z-index:330;inset:0;display:none;place-items:center;padding:20px;background:#000b}.source-control-modal.open{display:grid}.source-control-dialog{width:min(520px,100%);padding:20px;border:1px solid #30343c;border-radius:12px;background:#101216;color:#eef0f3}.source-control-dialog header{display:flex;justify-content:space-between}.source-control-dialog label{display:grid;gap:6px;margin:12px 0;font-size:12px}.source-control-dialog input{height:38px;padding:0 10px;border:1px solid #30343c;border-radius:6px;background:#090a0c;color:#fff}.source-control-dialog button{padding:8px 12px;border:1px solid #30343c;border-radius:6px;background:#171a20;color:#eee}.source-control-dialog p{color:#9da3ad;font-size:12px}
