@@ -166,6 +166,13 @@ const SAVE_KEY = "coderun.workspace";
 function loadSharedProject() {
   const match = window.location.hash.match(/^#project=(.+)$/);
   if (!match) return false;
+  // Bağlantı adres çubuğunda kalırsa her yenilemede düzenlemelerin üzerine yazar
+  window.history.replaceState(null, "", window.location.pathname + window.location.search);
+  try {
+    if (localStorage.getItem(SAVE_KEY) && !window.confirm(
+      "Paylaşılan proje açılsın mı?\n\nTamam: bu tarayıcıda kayıtlı çalışmanın yerine geçer.\nİptal: kendi çalışman kalır."
+    )) return false;
+  } catch {}
   try {
     const shared = JSON.parse(LZString.decompressFromEncodedURIComponent(match[1]));
     if (!Array.isArray(shared.files) || !shared.files.length) return false;
@@ -197,6 +204,7 @@ function save() {
   } catch {}
 }
 window.addEventListener("beforeunload", save);
+if (loadedFromShare) save();
 
 const el = {
   editor: document.querySelector("#codeEditor"),
@@ -321,6 +329,7 @@ async function getWebContainer() {
       webcontainerInstance.on("server-ready", (port, url) => {
         window.clearTimeout(previewStartupTimer);
         zipProjectStarting = false;
+        el.previewFrame.setAttribute("sandbox", `${STATIC_SANDBOX} allow-same-origin`);
         el.previewFrame.removeAttribute("srcdoc");
         el.previewFrame.src = url;
         writeTerminal(`Node önizleme sunucusu hazır · port ${port}`);
@@ -516,6 +525,7 @@ async function startWebContainerShell() {
     process.exit.then(code => {
       if (webcontainerShell !== process) return;
       webcontainerShell = undefined;
+      if (isServerPreview()) setPreviewDocument(buildPreview());
       webcontainerInputListener?.dispose();
       webcontainerInputListener = undefined;
       const writer = webcontainerInputWriter;
@@ -710,31 +720,13 @@ terminal = new Terminal({
 });
 terminal.loadAddon(fitAddon);
 terminal.open(el.terminalOutput);
+// Ctrl+V tarayıcıya bırakılır; aksi halde xterm yapıştırmak yerine ^V gönderir.
+terminal.attachCustomKeyEventHandler(e => !((e.ctrlKey || e.metaKey) && e.code === "KeyV"));
 fitAddon.fit();
 new ResizeObserver(() => {
   fitAddon.fit();
   webcontainerShell?.resize({ cols: terminal.cols, rows: terminal.rows });
 }).observe(el.terminalOutput);
-// Ctrl+V yalnızca xterm gerçekten odaktayken Node.js stdin'e gönderilir.
-// Monaco editörü odaktaysa bu dinleyici hiçbir şeye müdahale etmez.
-document.addEventListener("paste", event => {
-  if (!terminal?.hasFocus?.() || !webcontainerInputWriter) return;
-
-  const pastedText = event.clipboardData?.getData("text/plain");
-  if (!pastedText) return;
-
-  event.preventDefault();
-  event.stopImmediatePropagation();
-  const sendPaste = () => {
-    const writer = webcontainerInputWriter;
-    if (!writer) return;
-    writer.write(pastedText).catch(error => {
-      writeTerminal(`Node terminal yapıştırma hatası: ${error.message}`);
-    });
-  };
-  if (webcontainerPendingFileSyncs.size) flushWebContainerFileSync().then(sendPaste);
-  else sendPaste();
-}, true);
 el.webcontainerButton.addEventListener("click", startWebContainerShell);
 writeTerminal("coderun$ Çalıştırmaya hazır");
 
@@ -1411,7 +1403,14 @@ function showPreviewStatus(message, detail = "BY: CodeRun") {
   </style><main class="status"><div class="spinner" aria-hidden="true"></div><h1>${escapeHtml(message)}</h1><p>${escapeHtml(detail)}</p></main></html>`);
 }
 
+// Node sunucusu kendi kökeninde service worker kullanır; allow-same-origin yalnızca o zaman verilir
+const STATIC_SANDBOX = "allow-scripts allow-modals allow-forms";
+function isServerPreview() {
+  return el.previewFrame.hasAttribute("src") && !el.previewFrame.hasAttribute("srcdoc");
+}
+
 function setPreviewDocument(content) {
+  el.previewFrame.setAttribute("sandbox", STATIC_SANDBOX);
   el.previewFrame.removeAttribute("src");
   el.previewFrame.srcdoc = content;
 }
@@ -1419,7 +1418,7 @@ function setPreviewDocument(content) {
 function schedulePreviewRefresh(delay = 320) {
   window.clearTimeout(previewRefreshTimer);
   previewRefreshTimer = window.setTimeout(() => {
-    if (el.previewFrame) setPreviewDocument(buildPreview());
+    if (el.previewFrame && !isServerPreview()) setPreviewDocument(buildPreview());
   }, delay);
 }
 
@@ -1528,7 +1527,10 @@ async function runWithPiston(file, language, projectFiles = [file]) {
         compile_timeout: 10_000
       })
     });
-    const result = await response.json();
+    const result = await response.json().catch(() => ({}));
+    if (response.status === 401 || response.status === 403) {
+      throw new Error("Kod çalıştırma sunucusu yetki istiyor. Genel Piston API artık herkese açık değil; VITE_PISTON_API_URL ile kendi Piston sunucunu ayarla.");
+    }
     if (!response.ok) {
       throw new Error(result.message || `Piston API HTTP ${response.status}`);
     }
@@ -1697,7 +1699,7 @@ async function runVitestTests() {
     writeTerminal("package.json bir JSON nesnesi olmalı.");
     return;
   }
-  const packageRoot = packageFile.name.slice(0, packageFile.name.lastIndexOf("/"));
+  const packageRoot = packageFile.name.slice(0, Math.max(0, packageFile.name.lastIndexOf("/")));
   const filePrefix = packageRoot ? `${packageRoot}/` : "";
   const hasTests = projectFiles.some(file =>
     file.name.startsWith(filePrefix) &&
@@ -1738,7 +1740,7 @@ async function runVitestTests() {
   el.vitestButton.disabled = false;
 }
 
-document.querySelector("#runButton").addEventListener("click", runCode);
+document.querySelector("#runButton").addEventListener("click", () => runCode());
 el.vitestButton.addEventListener("click", runVitestTests);
 document.querySelector("#refreshPreview").addEventListener("click", async () => {
   const activeFile = getFile(state.activeFile);
@@ -2197,7 +2199,7 @@ document.querySelector("#newFileButton").addEventListener("click", () => {
 extensionManager = initExtensions({
   files: () => state.files,
   language: () => getFile(state.activeFile)?.language,
-  refresh: () => { setPreviewDocument(buildPreview()); },
+  refresh: () => schedulePreviewRefresh(0),
   log: text => { showTerminal(); clearTerminal(); writeTerminal(text); },
   setTheme: theme => {
     editorTheme = theme;

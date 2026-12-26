@@ -125,6 +125,7 @@ export function initAdvancedTools({getEditor,getMonaco,getFiles,getActiveFile,on
     tab.addEventListener("click",activate);
     const resize=new ResizeObserver(()=>{if(pane.style.display!=="none")fit.fit();});resize.observe(pane);
     activate();
+    term.attachCustomKeyEventHandler(e => !((e.ctrlKey || e.metaKey) && e.code === "KeyV"));
     term.writeln("CodeRun terminal "+terminalNumber);
     if(typeof startTerminal==="function"){
       Promise.resolve(startTerminal(term)).catch(error=>term.writeln("\\r\\nTerminal başlatılamadı: "+error.message));
@@ -173,11 +174,22 @@ export function initAdvancedTools({getEditor,getMonaco,getFiles,getActiveFile,on
     const headers={Authorization:"Bearer "+githubToken,Accept:"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28"};
     try{
       const base="https://api.github.com/repos/"+repo;
+      // ZIP açıksa yalnızca o proje, ZIP içindeki yollarıyla; değilse tekil dosyalar
+      const root=getActiveFile()?.projectArchive||"";
+      let repoFiles=getFiles().filter(f=>(f.projectArchive||"")===root);
+      if(root){
+        repoFiles=repoFiles.map(f=>({...f,name:f.archivePath}));
+        const top=repoFiles[0]?.name.split("/")[0]+"/";
+        if(repoFiles.every(f=>f.name.startsWith(top)))repoFiles=repoFiles.map(f=>({...f,name:f.name.slice(top.length)}));
+      }
+      const isSecret=path=>/(^|\/)\.env(\.(?!example$)[^/]*)?$/i.test(path);
+      repoFiles=repoFiles.filter(f=>!isSecret(f.name));
+      if(!repoFiles.length)throw new Error("Gönderilecek dosya yok.");
       const ref=await fetch(base+"/git/ref/heads/"+encodeURIComponent(branch),{headers});
       if(!ref.ok)throw new Error("Branch okunamadı ("+ref.status+").");
       const refData=await ref.json(),head=refData.object.sha;
       if(action==="compare"){
-        const local=getFiles();
+        const local=repoFiles;
         const tree=await fetch(base+"/git/trees/"+head+"?recursive=1",{headers}).then(r=>r.json());
         const remoteMap=new Map((tree.tree||[]).filter(x=>x.type==="blob").map(x=>[x.path,x]));
         const changed=[];
@@ -195,16 +207,25 @@ export function initAdvancedTools({getEditor,getMonaco,getFiles,getActiveFile,on
         status.textContent="Yerel dosya: "+local.length+"\nDepodaki dosya: "+remoteMap.size+"\nFarklı/yeni: "+(changed.join("\n")||"yok")+"\nYalnızca depoda: "+(onlyRemote.join(", ")||"yok");
         return;
       }
-      const tree=await fetch(base+"/git/trees/"+head+"?recursive=1",{headers}).then(r=>r.json());
-      const remoteMap=new Map((tree.tree||[]).filter(x=>x.type==="blob").map(x=>[x.path,x]));
-      const files=getFiles();const entries=[];
-      for(const file of files){
+      const treeInfo=await fetch(base+"/git/trees/"+head+"?recursive=1",{headers});
+      if(!treeInfo.ok)throw new Error("Depo dosya listesi okunamadı ("+treeInfo.status+").");
+      const tree=await treeInfo.json();
+      const names=new Set(repoFiles.map(f=>f.name));
+      const preview=list=>list.slice(0,15).join("\n")+(list.length>15?"\n… ve "+(list.length-15)+" dosya daha":"");
+      if(!window.confirm(repo+" / "+branch+" dalına "+repoFiles.length+" dosya gönderilecek (.env dosyaları hariç):\n\n"+preview([...names])+"\n\nDevam edilsin mi?")){status.textContent="Push iptal edildi.";return;}
+      // Silme yalnızca tam ZIP projesinde, ayrı onayla
+      const onlyRemote=root&&!tree.truncated?(tree.tree||[]).filter(x=>x.type==="blob"&&!names.has(x.path)&&!isSecret(x.path)):[];
+      const removals=onlyRemote.length&&window.confirm("Bu "+onlyRemote.length+" dosya yalnızca depoda var:\n\n"+preview(onlyRemote.map(x=>x.path))+"\n\nDepodan SİLİNSİN Mİ?\nTamam: sil. İptal: depoda kalsın.")
+        ?onlyRemote.map(x=>({path:x.path,mode:x.mode,type:"blob",sha:null})):[];
+      const entries=[];
+      for(const file of repoFiles){
         const blob=await fetch(base+"/git/blobs",{method:"POST",headers,body:JSON.stringify({content:file.content,encoding:file.binary?"base64":"utf-8"})});
         if(!blob.ok)throw new Error("Blob oluşturulamadı: "+file.name);
-        const b=await blob.json();entries.push({path:file.name,mode:"100644",type:"blob",sha:b.sha});
+        const b=await blob.json();
+        const mode=(tree.tree||[]).find(x=>x.path===file.name)?.mode||"100644";
+        entries.push({path:file.name,mode,type:"blob",sha:b.sha});
       }
-      const keep=(tree.tree||[]).filter(x=>x.type==="blob"&&!files.some(f=>f.name===x.path)).map(x=>({path:x.path,mode:x.mode,type:"blob",sha:x.sha}));
-      const treeRes=await fetch(base+"/git/trees",{method:"POST",headers,body:JSON.stringify({base_tree:tree.sha,tree:[...keep,...entries]})});
+      const treeRes=await fetch(base+"/git/trees",{method:"POST",headers,body:JSON.stringify({base_tree:tree.sha,tree:[...entries,...removals]})});
       if(!treeRes.ok)throw new Error("Git tree oluşturulamadı.");
       const treeData=await treeRes.json();
       const commitRes=await fetch(base+"/git/commits",{method:"POST",headers,body:JSON.stringify({message:input("message")||"Update from CodeRun",tree:treeData.sha,parents:[head]})});
