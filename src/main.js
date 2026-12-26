@@ -715,24 +715,23 @@ new ResizeObserver(() => {
   fitAddon.fit();
   webcontainerShell?.resize({ cols: terminal.cols, rows: terminal.rows });
 }).observe(el.terminalOutput);
-// Yapıştırmayı yalnızca odak hangi alandaysa oraya yönlendir.
-// Editör odaktaysa Monaco'nun kendi paste davranışına dokunma.
+// Ctrl+V yalnızca xterm gerçekten odaktayken Node.js stdin'e gönderilir.
+// Monaco editörü odaktaysa bu dinleyici hiçbir şeye müdahale etmez.
 document.addEventListener("paste", event => {
-  const active = document.activeElement;
-  const terminalFocused = Boolean(
-    active && el.terminalOutput.contains(active) &&
-    (active.classList?.contains("xterm-helper-textarea") || active === terminal.textarea)
-  );
-  if (!terminalFocused || !webcontainerInputWriter) return;
+  if (!terminal?.hasFocus?.() || !webcontainerInputWriter) return;
 
   const pastedText = event.clipboardData?.getData("text/plain");
-  if (typeof pastedText !== "string" || !pastedText.length) return;
+  if (!pastedText) return;
 
   event.preventDefault();
   event.stopImmediatePropagation();
-  const sendPaste = () => webcontainerInputWriter?.write(pastedText).catch(error => {
-    writeTerminal(`Node terminal yapıştırma hatası: ${error.message}`);
-  });
+  const sendPaste = () => {
+    const writer = webcontainerInputWriter;
+    if (!writer) return;
+    writer.write(pastedText).catch(error => {
+      writeTerminal(`Node terminal yapıştırma hatası: ${error.message}`);
+    });
+  };
   if (webcontainerPendingFileSyncs.size) flushWebContainerFileSync().then(sendPaste);
   else sendPaste();
 }, true);
