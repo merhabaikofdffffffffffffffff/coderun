@@ -715,13 +715,21 @@ new ResizeObserver(() => {
   fitAddon.fit();
   webcontainerShell?.resize({ cols: terminal.cols, rows: terminal.rows });
 }).observe(el.terminalOutput);
-// Terminal alanında Ctrl+V / sağ tık yapıştırmasını yakala.
-el.terminalOutput.addEventListener("paste", event => {
-  if (!webcontainerInputWriter) return;
+// Yapıştırmayı yalnızca odak hangi alandaysa oraya yönlendir.
+// Editör odaktaysa Monaco'nun kendi paste davranışına dokunma.
+document.addEventListener("paste", event => {
+  const active = document.activeElement;
+  const terminalFocused = Boolean(
+    active && el.terminalOutput.contains(active) &&
+    (active.classList?.contains("xterm-helper-textarea") || active === terminal.textarea)
+  );
+  if (!terminalFocused || !webcontainerInputWriter) return;
+
   const pastedText = event.clipboardData?.getData("text/plain");
   if (typeof pastedText !== "string" || !pastedText.length) return;
+
   event.preventDefault();
-  event.stopPropagation();
+  event.stopImmediatePropagation();
   const sendPaste = () => webcontainerInputWriter?.write(pastedText).catch(error => {
     writeTerminal(`Node terminal yapıştırma hatası: ${error.message}`);
   });
