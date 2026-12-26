@@ -501,23 +501,7 @@ async function startWebContainerShell() {
         sendInput();
       }
     });
-    // xterm'in gizli textarea'sındaki yapıştırmayı doğrudan WebContainer stdin'ine aktar.
-    // Böylece tarayıcı/terminal klavye olayları Ctrl+V içeriğini yutamaz.
-    if (terminal.textarea && !terminal.textarea.dataset.crPasteReady) {
-      terminal.textarea.dataset.crPasteReady = "true";
-      terminal.textarea.addEventListener("paste", event => {
-        if (!webcontainerInputWriter) return;
-        const pastedText = event.clipboardData?.getData("text/plain");
-        if (typeof pastedText !== "string" || !pastedText.length) return;
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        const sendPaste = () => webcontainerInputWriter?.write(pastedText).catch(error => {
-          writeTerminal(`Node terminal yapıştırma hatası: ${error.message}`);
-        });
-        if (webcontainerPendingFileSyncs.size) flushWebContainerFileSync().then(sendPaste);
-        else sendPaste();
-      }, true);
-    }
+
     el.webcontainerButton.textContent = "Node.js terminali açık";
     writeTerminal("Node.js WebContainer hazır. Örnek: npm install · node script.js");
     terminal.focus();
@@ -731,6 +715,19 @@ new ResizeObserver(() => {
   fitAddon.fit();
   webcontainerShell?.resize({ cols: terminal.cols, rows: terminal.rows });
 }).observe(el.terminalOutput);
+// Terminal alanında Ctrl+V / sağ tık yapıştırmasını yakala.
+el.terminalOutput.addEventListener("paste", event => {
+  if (!webcontainerInputWriter) return;
+  const pastedText = event.clipboardData?.getData("text/plain");
+  if (typeof pastedText !== "string" || !pastedText.length) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const sendPaste = () => webcontainerInputWriter?.write(pastedText).catch(error => {
+    writeTerminal(`Node terminal yapıştırma hatası: ${error.message}`);
+  });
+  if (webcontainerPendingFileSyncs.size) flushWebContainerFileSync().then(sendPaste);
+  else sendPaste();
+}, true);
 el.webcontainerButton.addEventListener("click", startWebContainerShell);
 writeTerminal("coderun$ Çalıştırmaya hazır");
 
